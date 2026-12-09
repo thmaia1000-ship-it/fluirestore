@@ -1,6 +1,11 @@
 import { ImagePlus, ArrowLeftRight } from 'lucide-react';
 import React, { useRef, useState } from 'react';
-import { getImageRenderMetrics, type CropTransform } from '../lib/cropMath';
+import {
+  BACKGROUND_BLUR_MM,
+  getBackgroundRenderMetrics,
+  getContainRenderMetrics,
+  type CropTransform,
+} from '../lib/cropMath';
 import type { SlotPhoto } from '../lib/imageLoader';
 import {
   CORNER_RADIUS_MM,
@@ -52,36 +57,87 @@ function CutOutlineSvg({ className }: CutOutlineSvgProps) {
 
 interface PhotoLayerProps {
   photo: SlotPhoto;
+  mode: 'editor' | 'print';
+  pxPerMm: number;
 }
 
-function PhotoLayer({ photo }: PhotoLayerProps) {
-  const metrics = getImageRenderMetrics(
+function PhotoLayer({ photo, mode, pxPerMm }: PhotoLayerProps) {
+  const bgMetrics = getBackgroundRenderMetrics(
     photo.naturalWidth,
     photo.naturalHeight,
     SLOT_WIDTH_MM,
     SLOT_HEIGHT_MM,
+    photo.transform.rotation,
+  );
+  const fgMetrics = getContainRenderMetrics(
+    photo.naturalWidth,
+    photo.naturalHeight,
+    GUIDE_SIZE_MM,
+    GUIDE_SIZE_MM,
     photo.transform,
   );
 
+  const blurValue =
+    mode === 'print'
+      ? `blur(${BACKGROUND_BLUR_MM}mm)`
+      : `blur(${(BACKGROUND_BLUR_MM * pxPerMm).toFixed(2)}px)`;
+
   return (
-    <img
-      src={photo.objectUrl}
-      alt={photo.fileName}
-      draggable={false}
-      style={{
-        position: 'absolute',
-        left: `${(metrics.centerXMm / SLOT_WIDTH_MM) * 100}%`,
-        top: `${(metrics.centerYMm / SLOT_HEIGHT_MM) * 100}%`,
-        width: `${(metrics.drawWidthMm / SLOT_WIDTH_MM) * 100}%`,
-        height: `${(metrics.drawHeightMm / SLOT_HEIGHT_MM) * 100}%`,
-        maxWidth: 'none',
-        maxHeight: 'none',
-        transform: `translate(-50%, -50%) rotate(${metrics.rotationDeg}deg)`,
-        transformOrigin: 'center center',
-        pointerEvents: 'none',
-        userSelect: 'none',
-      }}
-    />
+    <>
+      {/* Camada 1: mesma foto duplicada como fundo desfocado no molde completo */}
+      <img
+        src={photo.objectUrl}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        style={{
+          position: 'absolute',
+          left: `${(bgMetrics.centerXMm / SLOT_WIDTH_MM) * 100}%`,
+          top: `${(bgMetrics.centerYMm / SLOT_HEIGHT_MM) * 100}%`,
+          width: `${(bgMetrics.drawWidthMm / SLOT_WIDTH_MM) * 100}%`,
+          height: `${(bgMetrics.drawHeightMm / SLOT_HEIGHT_MM) * 100}%`,
+          maxWidth: 'none',
+          maxHeight: 'none',
+          transform: `translate(-50%, -50%) rotate(${bgMetrics.rotationDeg}deg)`,
+          transformOrigin: 'center center',
+          filter: blurValue,
+          pointerEvents: 'none',
+          userSelect: 'none',
+        }}
+      />
+
+      {/* Camada 2: foto principal completa centralizada na área 5 × 5 cm */}
+      <div
+        style={{
+          position: 'absolute',
+          left: `${(GUIDE_INSET_X_MM / SLOT_WIDTH_MM) * 100}%`,
+          top: `${(GUIDE_INSET_Y_MM / SLOT_HEIGHT_MM) * 100}%`,
+          width: `${(GUIDE_SIZE_MM / SLOT_WIDTH_MM) * 100}%`,
+          height: `${(GUIDE_SIZE_MM / SLOT_HEIGHT_MM) * 100}%`,
+          overflow: 'hidden',
+          pointerEvents: 'none',
+        }}
+      >
+        <img
+          src={photo.objectUrl}
+          alt={photo.fileName}
+          draggable={false}
+          style={{
+            position: 'absolute',
+            left: `${(fgMetrics.centerXMm / GUIDE_SIZE_MM) * 100}%`,
+            top: `${(fgMetrics.centerYMm / GUIDE_SIZE_MM) * 100}%`,
+            width: `${(fgMetrics.drawWidthMm / GUIDE_SIZE_MM) * 100}%`,
+            height: `${(fgMetrics.drawHeightMm / GUIDE_SIZE_MM) * 100}%`,
+            maxWidth: 'none',
+            maxHeight: 'none',
+            transform: `translate(-50%, -50%) rotate(${fgMetrics.rotationDeg}deg)`,
+            transformOrigin: 'center center',
+            pointerEvents: 'none',
+            userSelect: 'none',
+          }}
+        />
+      </div>
+    </>
   );
 }
 
@@ -145,7 +201,7 @@ export const SlotView: React.FC<SlotViewProps> = ({
           backgroundColor: '#ffffff',
         }}
       >
-        <PhotoLayer photo={photo} />
+        <PhotoLayer photo={photo} mode="print" pxPerMm={pxPerMm} />
         {showCutOutline && <CutOutlineSvg />}
       </div>
     );
@@ -299,7 +355,7 @@ export const SlotView: React.FC<SlotViewProps> = ({
       }}
     >
       {photo ? (
-        <PhotoLayer photo={photo} />
+        <PhotoLayer photo={photo} mode="editor" pxPerMm={pxPerMm} />
       ) : (
         <div
           className="flex h-full w-full flex-col items-center justify-center border border-dashed text-center transition-colors"

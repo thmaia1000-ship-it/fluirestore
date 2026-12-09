@@ -14,7 +14,7 @@ import { PrintSheet } from './components/PrintSheet';
 import { SheetPreview } from './components/SheetPreview';
 import { SlotEditorPanel } from './components/SlotEditorPanel';
 import {
-  clampTransform,
+  clampContainTransform,
   DEFAULT_CROP_TRANSFORM,
   type CropTransform,
 } from './lib/cropMath';
@@ -27,6 +27,7 @@ import {
 import {
   GRID_HEIGHT_MM,
   GRID_WIDTH_MM,
+  GUIDE_SIZE_MM,
   PAGE_HEIGHT_MM,
   PAGE_WIDTH_MM,
   SLOT_HEIGHT_MM,
@@ -283,11 +284,11 @@ export function App() {
     setSlots((prev) => {
       const photo = prev[index];
       if (!photo) return prev;
-      const clamped = clampTransform(
+      const clamped = clampContainTransform(
         photo.naturalWidth,
         photo.naturalHeight,
-        SLOT_WIDTH_MM,
-        SLOT_HEIGHT_MM,
+        GUIDE_SIZE_MM,
+        GUIDE_SIZE_MM,
         rawTransform,
       );
       const next = [...prev];
@@ -568,8 +569,8 @@ export function App() {
                           Mostrar guia de 5 × 5 cm
                         </span>
                         <span className="mt-0.5 block text-[11px] leading-snug text-[#7c6660]">
-                          Centralizada em cada molde apenas no editor. A foto continua
-                          preenchendo toda a borda externa.
+                          A foto principal aparece por completo na área 5 × 5 cm e é
+                          duplicada como fundo no restante do molde.
                         </span>
                       </div>
                     </div>

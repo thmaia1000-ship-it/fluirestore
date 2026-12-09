@@ -1,11 +1,18 @@
 import { jsPDF } from 'jspdf';
-import { getImageRenderMetrics } from './cropMath';
+import {
+  BACKGROUND_BLUR_MM,
+  getBackgroundRenderMetrics,
+  getContainRenderMetrics,
+} from './cropMath';
 import type { SlotPhoto } from './imageLoader';
 import {
   ALL_SLOT_RECTS,
   CORNER_RADIUS_MM,
   CUT_OUTLINE_INSET_MM,
   CUT_OUTLINE_MM,
+  GUIDE_INSET_X_MM,
+  GUIDE_INSET_Y_MM,
+  GUIDE_SIZE_MM,
   PAGE_HEIGHT_MM,
   PAGE_WIDTH_MM,
   SLOT_HEIGHT_MM,
@@ -57,15 +64,22 @@ function traceRoundedRect(
  */
 export async function renderSlotToCanvas(photo: SlotPhoto): Promise<HTMLCanvasElement> {
   const img = await loadImageElement(photo.objectUrl);
-  const metrics = getImageRenderMetrics(
+  const bgMetrics = getBackgroundRenderMetrics(
     photo.naturalWidth,
     photo.naturalHeight,
     SLOT_WIDTH_MM,
     SLOT_HEIGHT_MM,
+    photo.transform.rotation,
+  );
+  const fgMetrics = getContainRenderMetrics(
+    photo.naturalWidth,
+    photo.naturalHeight,
+    GUIDE_SIZE_MM,
+    GUIDE_SIZE_MM,
     photo.transform,
   );
 
-  const sourceDpi = (photo.naturalWidth / metrics.drawWidthMm) * MM_PER_INCH;
+  const sourceDpi = (photo.naturalWidth / fgMetrics.drawWidthMm) * MM_PER_INCH;
   const targetDpi = Math.min(MAX_PRINT_DPI, Math.max(MIN_PRINT_DPI, Math.round(sourceDpi)));
   const pxPerMm = targetDpi / MM_PER_INCH;
 
@@ -96,12 +110,41 @@ export async function renderSlotToCanvas(photo: SlotPhoto): Promise<HTMLCanvasEl
   );
   ctx.clip();
 
-  ctx.translate(metrics.centerXMm * pxPerMm, metrics.centerYMm * pxPerMm);
-  ctx.rotate((metrics.rotationDeg * Math.PI) / 180);
+  // Camada 1: mesma foto duplicada como fundo desfocado preenchendo o molde
+  ctx.save();
+  if ('filter' in ctx) {
+    ctx.filter = `blur(${(BACKGROUND_BLUR_MM * pxPerMm).toFixed(1)}px)`;
+  }
+  ctx.translate(bgMetrics.centerXMm * pxPerMm, bgMetrics.centerYMm * pxPerMm);
+  ctx.rotate((bgMetrics.rotationDeg * Math.PI) / 180);
+  const bgW = bgMetrics.drawWidthMm * pxPerMm;
+  const bgH = bgMetrics.drawHeightMm * pxPerMm;
+  ctx.drawImage(img, -bgW / 2, -bgH / 2, bgW, bgH);
+  ctx.restore();
 
-  const drawW = metrics.drawWidthMm * pxPerMm;
-  const drawH = metrics.drawHeightMm * pxPerMm;
-  ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  // Camada 2: foto principal completa centralizada na área 5 × 5 cm
+  ctx.save();
+  if ('filter' in ctx) {
+    ctx.filter = 'none';
+  }
+  ctx.beginPath();
+  ctx.rect(
+    GUIDE_INSET_X_MM * pxPerMm,
+    GUIDE_INSET_Y_MM * pxPerMm,
+    GUIDE_SIZE_MM * pxPerMm,
+    GUIDE_SIZE_MM * pxPerMm,
+  );
+  ctx.clip();
+  ctx.translate(
+    (GUIDE_INSET_X_MM + fgMetrics.centerXMm) * pxPerMm,
+    (GUIDE_INSET_Y_MM + fgMetrics.centerYMm) * pxPerMm,
+  );
+  ctx.rotate((fgMetrics.rotationDeg * Math.PI) / 180);
+  const fgW = fgMetrics.drawWidthMm * pxPerMm;
+  const fgH = fgMetrics.drawHeightMm * pxPerMm;
+  ctx.drawImage(img, -fgW / 2, -fgH / 2, fgW, fgH);
+  ctx.restore();
+
   ctx.restore();
 
   return canvas;

@@ -1,8 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  clampContainTransform,
   clampTransform,
   DEFAULT_CROP_TRANSFORM,
+  getBackgroundRenderMetrics,
+  getContainRenderMetrics,
   getImageRenderMetrics,
+  getRequiredExtents,
 } from '../cropMath';
 import type { SlotPhoto } from '../imageLoader';
 import {
@@ -200,6 +204,69 @@ describe('Matemática de recorte (cropMath)', () => {
       offsetY: 0,
     });
     expect(clampedHigh.zoom).toBe(4);
+  });
+
+  test('contain 5×5 cm encaixa a foto inteira no zoom 1 sem distorção e fundo duplicado cobre 100% do molde', () => {
+    for (const [, w, h] of aspectRatios) {
+      for (const angle of angles) {
+        const fg = getContainRenderMetrics(w, h, GUIDE_SIZE_MM, GUIDE_SIZE_MM, {
+          zoom: 1,
+          rotation: angle,
+          offsetX: 0,
+          offsetY: 0,
+        });
+
+        expect(fg.drawWidthMm / fg.drawHeightMm).toBeCloseTo(w / h, 6);
+        const { reqW: rotW, reqH: rotH } = getRequiredExtents(
+          fg.drawWidthMm,
+          fg.drawHeightMm,
+          angle,
+        );
+        expect(rotW).toBeLessThanOrEqual(GUIDE_SIZE_MM + 1e-6);
+        expect(rotH).toBeLessThanOrEqual(GUIDE_SIZE_MM + 1e-6);
+
+        const clampedContain = clampContainTransform(
+          w,
+          h,
+          GUIDE_SIZE_MM,
+          GUIDE_SIZE_MM,
+          { zoom: 1.5, rotation: angle, offsetX: 500, offsetY: -500 },
+        );
+        expect(clampedContain.zoom).toBe(1.5);
+
+        const bg = getBackgroundRenderMetrics(
+          w,
+          h,
+          SLOT_WIDTH_MM,
+          SLOT_HEIGHT_MM,
+          angle,
+        );
+        expect(bg.drawWidthMm / bg.drawHeightMm).toBeCloseTo(w / h, 6);
+        expect(bg.centerXMm).toBeCloseTo(SLOT_WIDTH_MM / 2, 6);
+        expect(bg.centerYMm).toBeCloseTo(SLOT_HEIGHT_MM / 2, 6);
+
+        // Background corners must cover all 4 corners of 60.3 x 60.1 mm
+        const rad = (bg.rotationDeg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const halfW = bg.drawWidthMm / 2 + 1e-6;
+        const halfH = bg.drawHeightMm / 2 + 1e-6;
+        const corners: [number, number][] = [
+          [0, 0],
+          [SLOT_WIDTH_MM, 0],
+          [0, SLOT_HEIGHT_MM],
+          [SLOT_WIDTH_MM, SLOT_HEIGHT_MM],
+        ];
+        for (const [cx, cy] of corners) {
+          const dx = cx - bg.centerXMm;
+          const dy = cy - bg.centerYMm;
+          const u = dx * cos + dy * sin;
+          const v = -dx * sin + dy * cos;
+          expect(Math.abs(u)).toBeLessThanOrEqual(halfW);
+          expect(Math.abs(v)).toBeLessThanOrEqual(halfH);
+        }
+      }
+    }
   });
 });
 
