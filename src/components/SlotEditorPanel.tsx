@@ -10,7 +10,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import React from 'react';
-import { MAX_ZOOM, MIN_ZOOM, type CropTransform } from '../lib/cropMath';
+import {
+  CONTAIN_MAX_ZOOM,
+  CONTAIN_MIN_ZOOM,
+  type CropTransform,
+} from '../lib/cropMath';
 import type { SlotPhoto } from '../lib/imageLoader';
 
 export interface SlotEditorPanelProps {
@@ -70,7 +74,10 @@ export const SlotEditorPanel: React.FC<SlotEditorPanelProps> = ({
   const setZoom = (nextZoom: number) => {
     onChangeTransform(selectedIndex, {
       ...photo.transform,
-      zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(nextZoom.toFixed(2)))),
+      zoom: Math.min(
+        CONTAIN_MAX_ZOOM,
+        Math.max(CONTAIN_MIN_ZOOM, Number(nextZoom.toFixed(2))),
+      ),
     });
   };
 
@@ -115,7 +122,7 @@ export const SlotEditorPanel: React.FC<SlotEditorPanelProps> = ({
             type="button"
             aria-label="Diminuir zoom"
             onClick={() => setZoom(zoom - 0.15)}
-            disabled={zoom <= MIN_ZOOM}
+            disabled={zoom <= CONTAIN_MIN_ZOOM}
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e6dad0] bg-[#fcfaf8] text-[#5c4842] transition hover:bg-[#f4ece6] disabled:opacity-40"
           >
             <Minus className="h-3.5 w-3.5" />
@@ -123,8 +130,8 @@ export const SlotEditorPanel: React.FC<SlotEditorPanelProps> = ({
           <input
             type="range"
             aria-label="Controle de zoom"
-            min={MIN_ZOOM}
-            max={MAX_ZOOM}
+            min={CONTAIN_MIN_ZOOM}
+            max={CONTAIN_MAX_ZOOM}
             step={0.02}
             value={zoom}
             onChange={(e) => setZoom(parseFloat(e.target.value))}
@@ -134,7 +141,7 @@ export const SlotEditorPanel: React.FC<SlotEditorPanelProps> = ({
             type="button"
             aria-label="Aumentar zoom"
             onClick={() => setZoom(zoom + 0.15)}
-            disabled={zoom >= MAX_ZOOM}
+            disabled={zoom >= CONTAIN_MAX_ZOOM}
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e6dad0] bg-[#fcfaf8] text-[#5c4842] transition hover:bg-[#f4ece6] disabled:opacity-40"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -181,7 +188,8 @@ export const SlotEditorPanel: React.FC<SlotEditorPanelProps> = ({
       </div>
 
       <p className="mt-3 rounded-lg bg-[#faf6f2] px-3 py-2 text-[11px] text-[#7c6660]">
-        Dica: arraste a foto diretamente dentro do molde para reposicionar o recorte.
+        Dica: arraste a foto no molde para reposicionar e use a roda do mouse,
+        pinça ou os botões − / + no próprio quadro para ajustar o zoom.
       </p>
 
       {/* Slot actions */}

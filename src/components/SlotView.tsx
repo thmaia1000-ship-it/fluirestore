@@ -1,7 +1,9 @@
-import { ImagePlus, ArrowLeftRight } from 'lucide-react';
-import React, { useRef, useState } from 'react';
+import { ArrowLeftRight, ImagePlus, Minus, Plus } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BACKGROUND_BLUR_MM,
+  CONTAIN_MAX_ZOOM,
+  CONTAIN_MIN_ZOOM,
   getBackgroundRenderMetrics,
   getContainRenderMetrics,
   type CropTransform,
@@ -174,6 +176,9 @@ export const SlotView: React.FC<SlotViewProps> = ({
 }) => {
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
+  const slotRef = useRef<HTMLDivElement>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStateRef = useRef<{ startDist: number; startZoom: number } | null>(null);
   const dragState = useRef<{
     pointerId: number;
     startX: number;
@@ -182,6 +187,53 @@ export const SlotView: React.FC<SlotViewProps> = ({
     startOffsetY: number;
     moved: boolean;
   } | null>(null);
+
+  const latestWheelPropsRef = useRef({
+    photo,
+    isSwapMode,
+    index: rect.index,
+    onSelectSlot,
+    onChangeTransform,
+  });
+  latestWheelPropsRef.current = {
+    photo,
+    isSwapMode,
+    index: rect.index,
+    onSelectSlot,
+    onChangeTransform,
+  };
+
+  useEffect(() => {
+    if (mode !== 'editor') return;
+    const el = slotRef.current;
+    if (!el) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      const current = latestWheelPropsRef.current;
+      if (!current.photo || current.isSwapMode) return;
+      if (e.deltaY === 0) return;
+
+      e.preventDefault();
+      current.onSelectSlot?.(current.index);
+      const step = Math.max(-0.25, Math.min(0.25, -e.deltaY * 0.0018));
+      const nextZoom = Math.min(
+        CONTAIN_MAX_ZOOM,
+        Math.max(
+          CONTAIN_MIN_ZOOM,
+          Number((current.photo.transform.zoom + step).toFixed(2)),
+        ),
+      );
+      current.onChangeTransform?.(current.index, {
+        ...current.photo.transform,
+        zoom: nextZoom,
+      });
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleWheel);
+    };
+  }, [mode]);
 
   if (mode === 'print') {
     if (!photo) {
@@ -232,7 +284,7 @@ export const SlotView: React.FC<SlotViewProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
 
     if (isSwapMode) {
       onSelectSlot?.(rect.index);
@@ -244,19 +296,62 @@ export const SlotView: React.FC<SlotViewProps> = ({
     }
 
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragState.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      startOffsetX: photo.transform.offsetX,
-      startOffsetY: photo.transform.offsetY,
-      moved: false,
-    };
-    setIsPanning(true);
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     onSelectSlot?.(rect.index);
+
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchStateRef.current = {
+        startDist: Math.max(1, dist),
+        startZoom: photo.transform.zoom,
+      };
+      dragState.current = null;
+      setIsPanning(false);
+      return;
+    }
+
+    if (activePointersRef.current.size === 1) {
+      pinchStateRef.current = null;
+      dragState.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startOffsetX: photo.transform.offsetX,
+        startOffsetY: photo.transform.offsetY,
+        moved: false,
+      };
+      setIsPanning(true);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (activePointersRef.current.size === 2 && pinchStateRef.current && photo) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const nextZoom = Math.min(
+        CONTAIN_MAX_ZOOM,
+        Math.max(
+          CONTAIN_MIN_ZOOM,
+          Number(
+            (
+              pinchStateRef.current.startZoom *
+              (dist / pinchStateRef.current.startDist)
+            ).toFixed(2),
+          ),
+        ),
+      );
+      onChangeTransform?.(rect.index, {
+        ...photo.transform,
+        zoom: nextZoom,
+      });
+      return;
+    }
+
     const state = dragState.current;
     if (!state || !photo || state.pointerId !== e.pointerId) return;
 
@@ -275,13 +370,36 @@ export const SlotView: React.FC<SlotViewProps> = ({
   };
 
   const endPointer = (e: React.PointerEvent<HTMLDivElement>) => {
-    const state = dragState.current;
-    if (!state || state.pointerId !== e.pointerId) return;
+    activePointersRef.current.delete(e.pointerId);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    dragState.current = null;
-    setIsPanning(false);
+
+    if (activePointersRef.current.size < 2) {
+      pinchStateRef.current = null;
+    }
+
+    const state = dragState.current;
+    if (state && state.pointerId === e.pointerId) {
+      dragState.current = null;
+      setIsPanning(false);
+    }
+  };
+
+  const adjustZoomBy = (delta: number) => {
+    if (!photo) return;
+    const nextZoom = Math.min(
+      CONTAIN_MAX_ZOOM,
+      Math.max(
+        CONTAIN_MIN_ZOOM,
+        Number((photo.transform.zoom + delta).toFixed(2)),
+      ),
+    );
+    onSelectSlot?.(rect.index);
+    onChangeTransform?.(rect.index, {
+      ...photo.transform,
+      zoom: nextZoom,
+    });
   };
 
   const handleClick = () => {
@@ -309,6 +427,7 @@ export const SlotView: React.FC<SlotViewProps> = ({
 
   return (
     <div
+      ref={slotRef}
       role="button"
       tabIndex={0}
       aria-label={
@@ -398,7 +517,7 @@ export const SlotView: React.FC<SlotViewProps> = ({
           }}
         >
           <span
-            className="absolute bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded px-1 py-0.5 text-[8px] font-semibold tracking-tight sm:text-[9px]"
+            className="absolute right-1 top-1 whitespace-nowrap rounded px-1 py-0.5 text-[8px] font-semibold tracking-tight sm:text-[9px]"
             style={{
               backgroundColor: 'rgba(255, 255, 255, 0.84)',
               color: '#7d4450',
@@ -421,6 +540,41 @@ export const SlotView: React.FC<SlotViewProps> = ({
         >
           #{rect.index + 1}
         </span>
+      )}
+
+      {photo && !isSwapMode && (
+        <div
+          className={`absolute bottom-1.5 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-[#e6dad0] px-1 py-0.5 shadow-sm transition-opacity ${
+            isSelected
+              ? 'opacity-100'
+              : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+          }`}
+          style={{ backgroundColor: 'rgba(255, 255, 255, 0.92)' }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            aria-label={`Diminuir zoom do molde ${rect.index + 1}`}
+            onClick={() => adjustZoomBy(-0.15)}
+            disabled={photo.transform.zoom <= CONTAIN_MIN_ZOOM}
+            className="flex h-5 w-5 items-center justify-center rounded-full text-[#5a4540] transition hover:bg-[#f3e9e3] disabled:opacity-35"
+          >
+            <Minus className="h-3 w-3" />
+          </button>
+          <span className="min-w-[30px] text-center text-[9px] font-semibold tabular-nums text-[#5a4540]">
+            {Math.round(photo.transform.zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            aria-label={`Aumentar zoom do molde ${rect.index + 1}`}
+            onClick={() => adjustZoomBy(0.15)}
+            disabled={photo.transform.zoom >= CONTAIN_MAX_ZOOM}
+            className="flex h-5 w-5 items-center justify-center rounded-full text-[#5a4540] transition hover:bg-[#f3e9e3] disabled:opacity-35"
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+        </div>
       )}
 
       {isSwapMode && !isSwapSource && (

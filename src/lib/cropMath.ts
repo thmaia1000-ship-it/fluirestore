@@ -15,6 +15,8 @@ export interface ImageRenderMetrics {
 
 export const MIN_ZOOM = 1;
 export const MAX_ZOOM = 4;
+export const CONTAIN_MIN_ZOOM = 0.5;
+export const CONTAIN_MAX_ZOOM = 4;
 export const BACKGROUND_BLUR_MM = 2;
 export const BACKGROUND_OVERSCAN = 1.12;
 
@@ -157,7 +159,7 @@ export function getContainScaleMmPerPx(
 }
 
 /**
- * Clamps zoom to [1, 4] and constrains (offsetX, offsetY) inside the 5×5 box
+ * Clamps zoom to [0.5, 4] and constrains (offsetX, offsetY) inside the 5×5 box
  * bounds (±|scaledRotW - boxW|/2, ±|scaledRotH - boxH|/2).
  */
 export function clampContainTransform(
@@ -168,8 +170,8 @@ export function clampContainTransform(
   transform: CropTransform,
 ): CropTransform {
   const zoom = Math.min(
-    MAX_ZOOM,
-    Math.max(MIN_ZOOM, Number.isFinite(transform.zoom) ? transform.zoom : 1),
+    CONTAIN_MAX_ZOOM,
+    Math.max(CONTAIN_MIN_ZOOM, Number.isFinite(transform.zoom) ? transform.zoom : 1),
   );
   const rotation = Number.isFinite(transform.rotation) ? transform.rotation : 0;
 

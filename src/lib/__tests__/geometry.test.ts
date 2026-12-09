@@ -234,6 +234,24 @@ describe('Matemática de recorte (cropMath)', () => {
         );
         expect(clampedContain.zoom).toBe(1.5);
 
+        const clampedContainLow = clampContainTransform(
+          w,
+          h,
+          GUIDE_SIZE_MM,
+          GUIDE_SIZE_MM,
+          { zoom: 0.2, rotation: angle, offsetX: 0, offsetY: 0 },
+        );
+        expect(clampedContainLow.zoom).toBe(0.5);
+
+        const clampedContainHigh = clampContainTransform(
+          w,
+          h,
+          GUIDE_SIZE_MM,
+          GUIDE_SIZE_MM,
+          { zoom: 8, rotation: angle, offsetX: 0, offsetY: 0 },
+        );
+        expect(clampedContainHigh.zoom).toBe(4);
+
         const bg = getBackgroundRenderMetrics(
           w,
           h,
