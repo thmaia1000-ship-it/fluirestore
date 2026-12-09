@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/printsheet.tsx","./src/components/sheetpreview.tsx","./src/components/sloteditorpanel.tsx","./src/components/slotview.tsx","./src/lib/cropmath.ts","./src/lib/imageloader.ts","./src/lib/layout.ts","./src/lib/pdfexport.ts","./vite.config.ts"],"version":"5.9.3"}
