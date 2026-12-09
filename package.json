@@ -5,9 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "bun test"
+  },
+  "engines": {
+    "node": ">=20.19.0"
   },
   "dependencies": {
     "jspdf": "^2.5.2",
