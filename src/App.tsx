@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Download,
   Eraser,
+  LogOut,
   Printer,
   Scissors,
   Sparkles,
@@ -10,9 +11,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { LoginPage } from './components/LoginPage';
 import { PrintSheet } from './components/PrintSheet';
 import { SheetPreview } from './components/SheetPreview';
 import { SlotEditorPanel } from './components/SlotEditorPanel';
+import { clearAuthSession, isAuthenticated } from './lib/auth';
 import {
   clampContainTransform,
   DEFAULT_CROP_TRANSFORM,
@@ -44,6 +47,9 @@ interface NoticeState {
 const ACCEPTED_INPUT = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
 
 export function App() {
+  const [authenticated, setAuthenticated] = useState<boolean>(() =>
+    isAuthenticated(),
+  );
   const [slots, setSlots] = useState<(SlotPhoto | null)[]>(() =>
     Array.from({ length: TOTAL_SLOTS }, () => null),
   );
@@ -398,6 +404,16 @@ export function App() {
     }
   };
 
+  const handleLogout = () => {
+    clearAuthSession();
+    setSwapSourceIndex(null);
+    setAuthenticated(false);
+  };
+
+  if (!authenticated) {
+    return <LoginPage onLoginSuccess={() => setAuthenticated(true)} />;
+  }
+
   const selectedPhoto = selectedIndex !== null ? slots[selectedIndex] : null;
 
   return (
@@ -484,6 +500,16 @@ export function App() {
               <p className="max-w-xs rounded-xl border border-[#efe4dc] bg-[#fcf8f5] px-3 py-1.5 text-[11px] leading-snug text-[#6c554f]">
                 Selecione papel A4, tamanho real (100%) e desative cabeçalhos e rodapés. Desmarque ‘Ajustar à página’.
               </p>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Encerrar sessão"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#e7dbd2] bg-[#fcfaf8] px-3 py-2.5 text-xs font-medium text-[#7c6660] transition hover:bg-[#f4ece6] hover:text-[#443430]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sair
+              </button>
             </div>
           </div>
         </header>
