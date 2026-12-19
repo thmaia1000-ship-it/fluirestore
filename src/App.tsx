@@ -3,19 +3,30 @@ import {
   CheckCircle2,
   Download,
   Eraser,
+  FileText,
+  LayoutGrid,
   LogOut,
   Printer,
   Scissors,
-  Sparkles,
   SquareDashed,
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { FluireLogo } from './components/FluireLogo';
 import { LoginPage } from './components/LoginPage';
 import { PrintSheet } from './components/PrintSheet';
+import { QuoteDocument } from './components/QuoteDocument';
+import { QuotesSection } from './components/QuotesSection';
 import { SheetPreview } from './components/SheetPreview';
 import { SlotEditorPanel } from './components/SlotEditorPanel';
 import { clearAuthSession, isAuthenticated } from './lib/auth';
+import {
+  loadCustomLogo,
+  loadQuotes,
+  saveCustomLogo,
+  saveQuotes,
+  type Quote,
+} from './lib/quotes';
 import {
   clampContainTransform,
   DEFAULT_CROP_TRANSFORM,
@@ -50,6 +61,12 @@ export function App() {
   const [authenticated, setAuthenticated] = useState<boolean>(() =>
     isAuthenticated(),
   );
+  const [activeTab, setActiveTab] = useState<'moldes' | 'orcamentos'>('moldes');
+  const [quotes, setQuotes] = useState<Quote[]>(() => loadQuotes());
+  const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string | null>(() =>
+    loadCustomLogo(),
+  );
+  const [activePrintQuote, setActivePrintQuote] = useState<Quote | null>(null);
   const [slots, setSlots] = useState<(SlotPhoto | null)[]>(() =>
     Array.from({ length: TOTAL_SLOTS }, () => null),
   );
@@ -410,6 +427,18 @@ export function App() {
     setAuthenticated(false);
   };
 
+  const handleChangeQuotes = (nextQuotes: Quote[]) => {
+    setQuotes(nextQuotes);
+    saveQuotes(nextQuotes);
+  };
+
+  const handleChangeCustomLogo = (nextLogo: string | null) => {
+    setCustomLogoDataUrl(nextLogo);
+    saveCustomLogo(nextLogo);
+  };
+
+  const pendingQuotesCount = quotes.filter((q) => q.status === 'pendente').length;
+
   if (!authenticated) {
     return <LoginPage onLoginSuccess={() => setAuthenticated(true)} />;
   }
@@ -450,73 +479,119 @@ export function App() {
 
         {/* Header */}
         <header className="border-b border-[#ebe0d7] bg-white/90 backdrop-blur-sm">
-          <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[#eed8d4] bg-[#fbf0ee] text-[#b86b77] shadow-2xs">
-                <Sparkles className="h-5 w-5" />
+          <div className="mx-auto max-w-6xl space-y-3 px-4 py-4 sm:px-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-1">
+                <FluireLogo
+                  customLogoDataUrl={customLogoDataUrl}
+                  size="sm"
+                  subtitle={
+                    activeTab === 'moldes'
+                      ? `MOLDES A4 (${PAGE_WIDTH_MM} × ${PAGE_HEIGHT_MM} MM · ${SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} × ${SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} MM)`
+                      : 'ORÇAMENTOS PERSONALIZADOS'
+                  }
+                />
               </div>
-              <div>
-                <h1 className="font-display text-2xl font-bold tracking-tight text-[#3a2e2b] sm:text-[26px]">
-                  FluireStore | Moldes para Foto-Ímã
-                </h1>
-                <p className="text-xs text-[#7c6660]">
-                  Papelaria personalizada · Folha A4 ({PAGE_WIDTH_MM} × {PAGE_HEIGHT_MM} mm) ·
-                  12 moldes de {SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} ×{' '}
-                  {SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} mm
+
+              <div className="flex flex-wrap items-center gap-2">
+                <nav
+                  aria-label="Menu principal"
+                  className="inline-flex items-center gap-1 rounded-2xl border border-[#ebe0d7] bg-[#faf7f4] p-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('moldes')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                      activeTab === 'moldes'
+                        ? 'bg-white text-[#b86b77] shadow-2xs ring-1 ring-[#ebe0d7]'
+                        : 'text-[#7c6660] hover:text-[#3a2e2b]'
+                    }`}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    Moldes Foto-Ímã
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('orcamentos')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                      activeTab === 'orcamentos'
+                        ? 'bg-white text-[#b86b77] shadow-2xs ring-1 ring-[#ebe0d7]'
+                        : 'text-[#7c6660] hover:text-[#3a2e2b]'
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    Orçamentos
+                    {pendingQuotesCount > 0 && (
+                      <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#fdf5e8] px-1 text-[10px] font-bold text-[#9c6621] ring-1 ring-[#edd1a4]">
+                        {pendingQuotesCount}
+                      </span>
+                    )}
+                  </button>
+                </nav>
+
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="Encerrar sessão"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#e7dbd2] bg-[#fcfaf8] px-3 py-2 text-xs font-medium text-[#7c6660] transition hover:bg-[#f4ece6] hover:text-[#443430]"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sair
+                </button>
+              </div>
+            </div>
+
+            {activeTab === 'moldes' && (
+              <div className="flex flex-col gap-2 border-t border-[#f2e9e2] pt-3 sm:flex-row sm:flex-wrap sm:items-center">
+                <button
+                  type="button"
+                  onClick={() => multiInputRef.current?.click()}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#b86b77] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+                >
+                  <Upload className="h-4 w-4" />
+                  Carregar várias fotos
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cac0] bg-white px-4 py-2.5 text-xs font-semibold text-[#443430] shadow-2xs transition hover:bg-[#f7f1ec]"
+                >
+                  <Printer className="h-4 w-4 text-[#7e9a8b]" />
+                  Imprimir A4
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadPdf()}
+                  disabled={isExportingPdf}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#7e9a8b] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#6d8879] disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4" />
+                  {isExportingPdf ? 'Gerando PDF...' : 'Baixar PDF A4'}
+                </button>
+
+                <p className="max-w-md rounded-xl border border-[#efe4dc] bg-[#fcf8f5] px-3 py-1.5 text-[11px] leading-snug text-[#6c554f]">
+                  Selecione papel A4, tamanho real (100%) e desative cabeçalhos e rodapés. Desmarque ‘Ajustar à página’.
                 </p>
               </div>
-            </div>
-
-            {/* Primary Action Bar */}
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-              <button
-                type="button"
-                onClick={() => multiInputRef.current?.click()}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#b86b77] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
-              >
-                <Upload className="h-4 w-4" />
-                Carregar várias fotos
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePrint}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cac0] bg-white px-4 py-2.5 text-xs font-semibold text-[#443430] shadow-2xs transition hover:bg-[#f7f1ec]"
-              >
-                <Printer className="h-4 w-4 text-[#7e9a8b]" />
-                Imprimir A4
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleDownloadPdf()}
-                disabled={isExportingPdf}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#7e9a8b] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#6d8879] disabled:opacity-60"
-              >
-                <Download className="h-4 w-4" />
-                {isExportingPdf ? 'Gerando PDF...' : 'Baixar PDF A4'}
-              </button>
-
-              <p className="max-w-xs rounded-xl border border-[#efe4dc] bg-[#fcf8f5] px-3 py-1.5 text-[11px] leading-snug text-[#6c554f]">
-                Selecione papel A4, tamanho real (100%) e desative cabeçalhos e rodapés. Desmarque ‘Ajustar à página’.
-              </p>
-
-              <button
-                type="button"
-                onClick={handleLogout}
-                title="Encerrar sessão"
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#e7dbd2] bg-[#fcfaf8] px-3 py-2.5 text-xs font-medium text-[#7c6660] transition hover:bg-[#f4ece6] hover:text-[#443430]"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Sair
-              </button>
-            </div>
+            )}
           </div>
         </header>
 
         {/* Main Workspace */}
         <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-          {notice && (
+          {activeTab === 'orcamentos' ? (
+            <QuotesSection
+              quotes={quotes}
+              customLogoDataUrl={customLogoDataUrl}
+              onChangeQuotes={handleChangeQuotes}
+              onChangeCustomLogo={handleChangeCustomLogo}
+              onActivePrintQuoteChange={setActivePrintQuote}
+            />
+          ) : (
+            <>
+              {notice && (
             <div
               role="status"
               className={`mb-5 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium ${
@@ -671,11 +746,23 @@ export function App() {
               </section>
             </aside>
           </div>
+            </>
+          )}
         </main>
       </div>
 
-      {/* Dedicated clean A4 print sheet */}
-      <PrintSheet slots={slots} showCutOutline={showCutOutline} />
+      {/* Dedicated clean A4 print sheet (photo magnets OR quote) */}
+      {activeTab === 'moldes' ? (
+        <PrintSheet slots={slots} showCutOutline={showCutOutline} />
+      ) : (
+        activePrintQuote && (
+          <QuoteDocument
+            quote={activePrintQuote}
+            customLogoDataUrl={customLogoDataUrl}
+            mode="print"
+          />
+        )
+      )}
     </>
   );
 }

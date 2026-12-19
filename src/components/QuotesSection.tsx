@@ -1,0 +1,1016 @@
+import {
+  ArrowLeft,
+  Copy,
+  Download,
+  Eye,
+  FilePlus2,
+  ImageUp,
+  Pencil,
+  Plus,
+  Printer,
+  RotateCcw,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  calculateItemSubtotal,
+  calculateQuoteTotals,
+  createEmptyQuote,
+  createEmptyQuoteItem,
+  duplicateQuote,
+  formatCurrencyBRL,
+  formatDateBR,
+  QUOTE_STATUS_META,
+  QUOTE_STATUS_ORDER,
+  type Quote,
+  type QuoteStatus,
+} from '../lib/quotes';
+import { downloadQuotePdf } from '../lib/quotePdfExport';
+import { QuoteDocument } from './QuoteDocument';
+
+type QuoteView = 'list' | 'edit' | 'preview';
+type StatusFilter = 'todos' | QuoteStatus;
+
+export interface QuotesSectionProps {
+  quotes: Quote[];
+  customLogoDataUrl: string | null;
+  onChangeQuotes: (nextQuotes: Quote[]) => void;
+  onChangeCustomLogo: (dataUrl: string | null) => void;
+  onActivePrintQuoteChange: (quote: Quote | null) => void;
+}
+
+export const QuotesSection: React.FC<QuotesSectionProps> = ({
+  quotes,
+  customLogoDataUrl,
+  onChangeQuotes,
+  onChangeCustomLogo,
+  onActivePrintQuoteChange,
+}) => {
+  const [view, setView] = useState<QuoteView>('list');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('todos');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [draft, setDraft] = useState<Quote | null>(null);
+  const [previewQuoteId, setPreviewQuoteId] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+
+  const activePreviewQuote = useMemo(
+    () => quotes.find((q) => q.id === previewQuoteId) ?? null,
+    [quotes, previewQuoteId],
+  );
+
+  useEffect(() => {
+    if (view === 'preview' && activePreviewQuote) {
+      onActivePrintQuoteChange(activePreviewQuote);
+    } else if (view === 'edit' && draft) {
+      onActivePrintQuoteChange(draft);
+    } else {
+      onActivePrintQuoteChange(null);
+    }
+  }, [view, activePreviewQuote, draft, onActivePrintQuoteChange]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<StatusFilter, number> = {
+      todos: quotes.length,
+      pendente: 0,
+      enviado: 0,
+      aprovado: 0,
+      concluido: 0,
+      recusado: 0,
+    };
+    for (const q of quotes) {
+      counts[q.status] += 1;
+    }
+    return counts;
+  }, [quotes]);
+
+  const filteredQuotes = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return [...quotes]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .filter((q) => {
+        if (statusFilter !== 'todos' && q.status !== statusFilter) return false;
+        if (!query) return true;
+        return (
+          q.number.toLowerCase().includes(query) ||
+          q.clientName.toLowerCase().includes(query) ||
+          q.clientPhone.toLowerCase().includes(query) ||
+          q.clientEmail.toLowerCase().includes(query)
+        );
+      });
+  }, [quotes, statusFilter, searchTerm]);
+
+  const showNotice = (text: string) => {
+    setFeedback(text);
+  };
+
+  const handleNewQuote = () => {
+    setDraft(createEmptyQuote(quotes));
+    setFeedback(null);
+    setView('edit');
+  };
+
+  const handleEditQuote = (quote: Quote) => {
+    setDraft({
+      ...quote,
+      items: quote.items.map((item) => ({ ...item })),
+    });
+    setFeedback(null);
+    setView('edit');
+  };
+
+  const handleOpenPreview = (quoteId: string) => {
+    setPreviewQuoteId(quoteId);
+    setFeedback(null);
+    setView('preview');
+  };
+
+  const handleQuickStatusChange = (quoteId: string, nextStatus: QuoteStatus) => {
+    const next = quotes.map((q) =>
+      q.id === quoteId
+        ? { ...q, status: nextStatus, updatedAt: new Date().toISOString() }
+        : q,
+    );
+    onChangeQuotes(next);
+  };
+
+  const handleDuplicate = (quote: Quote) => {
+    const copy = duplicateQuote(quote, quotes);
+    onChangeQuotes([copy, ...quotes]);
+    showNotice(`Orçamento #${quote.number} duplicado como #${copy.number}.`);
+  };
+
+  const handleDelete = (quote: Quote) => {
+    const confirmed = window.confirm(
+      `Deseja excluir o orçamento #${quote.number} (${quote.clientName || 'sem cliente'})?`,
+    );
+    if (!confirmed) return;
+    const next = quotes.filter((q) => q.id !== quote.id);
+    onChangeQuotes(next);
+    if (previewQuoteId === quote.id) {
+      setPreviewQuoteId(null);
+      setView('list');
+    }
+    showNotice(`Orçamento #${quote.number} excluído.`);
+  };
+
+  const persistDraft = (openPreviewAfter: boolean) => {
+    if (!draft) return;
+    const updated: Quote = {
+      ...draft,
+      updatedAt: new Date().toISOString(),
+    };
+    const exists = quotes.some((q) => q.id === updated.id);
+    const next = exists
+      ? quotes.map((q) => (q.id === updated.id ? updated : q))
+      : [updated, ...quotes];
+    onChangeQuotes(next);
+    setDraft(updated);
+
+    if (openPreviewAfter) {
+      setPreviewQuoteId(updated.id);
+      setView('preview');
+      showNotice(`Orçamento #${updated.number} salvo e pronto para impressão ou PDF.`);
+    } else {
+      setView('list');
+      showNotice(`Orçamento #${updated.number} salvo.`);
+    }
+  };
+
+  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showNotice('Selecione um arquivo de imagem (PNG, JPG ou WebP) para o logo.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onChangeCustomLogo(reader.result);
+        showNotice('Logo personalizado da FluireStore aplicado aos orçamentos.');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDownloadPdf = async (quote: Quote) => {
+    setIsExporting(true);
+    try {
+      await downloadQuotePdf(quote, customLogoDataUrl);
+      showNotice(`PDF do orçamento #${quote.number} baixado com sucesso.`);
+    } catch {
+      showNotice('Não foi possível gerar o PDF do orçamento.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  // Hidden custom logo file input shared across views
+  const logoInput = (
+    <input
+      ref={logoInputRef}
+      type="file"
+      accept="image/png,image/jpeg,image/webp"
+      className="hidden"
+      onChange={handleLogoFileChange}
+    />
+  );
+
+  // ============== VIEW: PREVIEW / PRINT / PDF ==============
+  if (view === 'preview' && activePreviewQuote) {
+    const statusMeta = QUOTE_STATUS_META[activePreviewQuote.status];
+    return (
+      <div className="space-y-5">
+        {logoInput}
+
+        {feedback && (
+          <div className="rounded-2xl border border-[#d2e2d8] bg-[#f2f8f4] px-4 py-2.5 text-xs font-medium text-[#3d644f]">
+            {feedback}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#ebe0d7] bg-white p-4 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setView('list')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-xs font-semibold text-[#5a4540] transition hover:bg-[#f4ece6]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Voltar
+            </button>
+            <button
+              type="button"
+              onClick={() => handleEditQuote(activePreviewQuote)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e4d7ce] bg-white px-3 py-2 text-xs font-semibold text-[#5a4540] transition hover:bg-[#f4ece6]"
+            >
+              <Pencil className="h-3.5 w-3.5 text-[#b86b77]" />
+              Editar
+            </button>
+            <select
+              aria-label="Status do orçamento"
+              value={activePreviewQuote.status}
+              onChange={(e) =>
+                handleQuickStatusChange(
+                  activePreviewQuote.id,
+                  e.target.value as QuoteStatus,
+                )
+              }
+              className={`rounded-xl border px-3 py-2 text-xs font-semibold outline-none ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+            >
+              {QUOTE_STATUS_ORDER.map((st) => (
+                <option key={st} value={st}>
+                  Status: {QUOTE_STATUS_META[st].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => logoInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-xs font-medium text-[#6c554f] transition hover:bg-[#f4ece6]"
+            >
+              <ImageUp className="h-3.5 w-3.5" />
+              {customLogoDataUrl ? 'Trocar logo' : 'Enviar logo'}
+            </button>
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#d9cac0] bg-white px-4 py-2 text-xs font-semibold text-[#443430] transition hover:bg-[#f7f1ec]"
+            >
+              <Printer className="h-4 w-4 text-[#7e9a8b]" />
+              Imprimir A4
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDownloadPdf(activePreviewQuote)}
+              disabled={isExporting}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#7e9a8b] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#6d8879] disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />
+              {isExporting ? 'Gerando PDF...' : 'Baixar PDF A4'}
+            </button>
+          </div>
+        </div>
+
+        <QuoteDocument
+          quote={activePreviewQuote}
+          customLogoDataUrl={customLogoDataUrl}
+          mode="preview"
+        />
+      </div>
+    );
+  }
+
+  // ============== VIEW: CREATE / EDIT FORM ==============
+  if (view === 'edit' && draft) {
+    const totals = calculateQuoteTotals(draft);
+
+    const updateDraftField = <K extends keyof Quote>(key: K, value: Quote[K]) => {
+      setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
+    };
+
+    const updateItem = (
+      itemId: string,
+      patch: Partial<{ description: string; quantity: number; unitPrice: number }>,
+    ) => {
+      setDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((it) =>
+                it.id === itemId ? { ...it, ...patch } : it,
+              ),
+            }
+          : prev,
+      );
+    };
+
+    const addItem = (description = '') => {
+      setDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: [
+                ...prev.items,
+                createEmptyQuoteItem({ description, quantity: 1, unitPrice: 0 }),
+              ],
+            }
+          : prev,
+      );
+    };
+
+    const removeItem = (itemId: string) => {
+      setDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.filter((it) => it.id !== itemId),
+            }
+          : prev,
+      );
+    };
+
+    return (
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          persistDraft(true);
+        }}
+        className="space-y-5"
+      >
+        {logoInput}
+
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#ebe0d7] bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setView('list')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-xs font-semibold text-[#5a4540] transition hover:bg-[#f4ece6]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Voltar
+            </button>
+            <div>
+              <h2 className="text-sm font-bold text-[#3a2e2b]">
+                {quotes.some((q) => q.id === draft.id)
+                  ? `Editar orçamento #${draft.number}`
+                  : `Novo orçamento #${draft.number}`}
+              </h2>
+              <p className="text-[11px] text-[#7c6660]">
+                Preencha os dados para gerar o arquivo A4 personalizado da FluireStore
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => persistDraft(false)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#d9cac0] bg-white px-4 py-2 text-xs font-semibold text-[#443430] transition hover:bg-[#f7f1ec]"
+            >
+              <Save className="h-3.5 w-3.5" />
+              Salvar rascunho
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b77] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+            >
+              <Printer className="h-4 w-4" />
+              Salvar e gerar A4 / PDF
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="space-y-5">
+            {/* Quote metadata & client */}
+            <section className="rounded-2xl border border-[#ebe0d7] bg-white p-5 shadow-xs">
+              <h3 className="text-sm font-semibold text-[#3a2e2b]">
+                Identificação e cliente
+              </h3>
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Nº do orçamento
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.number}
+                    onChange={(e) => updateDraftField('number', e.target.value)}
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Status
+                  </label>
+                  <select
+                    value={draft.status}
+                    onChange={(e) =>
+                      updateDraftField('status', e.target.value as QuoteStatus)
+                    }
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
+                  >
+                    {QUOTE_STATUS_ORDER.map((st) => (
+                      <option key={st} value={st}>
+                        {QUOTE_STATUS_META[st].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Emissão
+                  </label>
+                  <input
+                    type="date"
+                    value={draft.createdAt}
+                    onChange={(e) => updateDraftField('createdAt', e.target.value)}
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Válido até
+                  </label>
+                  <input
+                    type="date"
+                    value={draft.validUntil}
+                    onChange={(e) => updateDraftField('validUntil', e.target.value)}
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-3">
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Nome do cliente
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.clientName}
+                    onChange={(e) => updateDraftField('clientName', e.target.value)}
+                    placeholder="Ex.: Maria Clara Silva"
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Telefone / WhatsApp
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.clientPhone}
+                    onChange={(e) => updateDraftField('clientPhone', e.target.value)}
+                    placeholder="(00) 00000-0000"
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    E-mail (opcional)
+                  </label>
+                  <input
+                    type="email"
+                    value={draft.clientEmail}
+                    onChange={(e) => updateDraftField('clientEmail', e.target.value)}
+                    placeholder="cliente@exemplo.com"
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Items */}
+            <section className="rounded-2xl border border-[#ebe0d7] bg-white p-5 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#3a2e2b]">
+                  Itens e serviços
+                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => addItem('Kit Foto-Ímã Personalizado (12 unidades)')}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#e8cfc9] bg-[#fbf0ee] px-2.5 py-1.5 text-xs font-semibold text-[#a55966] transition hover:bg-[#f6e3df]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    + Kit Foto-Ímã
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addItem('')}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-2.5 py-1.5 text-xs font-semibold text-[#5a4540] transition hover:bg-[#f4ece6]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Adicionar item
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-3">
+                {draft.items.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="grid grid-cols-1 gap-2 rounded-xl border border-[#f2e9e2] bg-[#fcfaf8] p-3 sm:grid-cols-[minmax(0,1fr)_82px_118px_100px_36px] sm:items-end"
+                  >
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-[#7c6660]">
+                        Descrição #{idx + 1}
+                      </label>
+                      <input
+                        type="text"
+                        value={item.description}
+                        onChange={(e) =>
+                          updateItem(item.id, { description: e.target.value })
+                        }
+                        placeholder="Descreva o produto ou serviço"
+                        className="w-full rounded-lg border border-[#e4d7ce] bg-white px-2.5 py-1.5 text-sm outline-none focus:border-[#b86b77]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-[#7c6660]">
+                        Qtd.
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={item.quantity}
+                        onChange={(e) =>
+                          updateItem(item.id, {
+                            quantity: Math.max(0, parseInt(e.target.value, 10) || 0),
+                          })
+                        }
+                        className="w-full rounded-lg border border-[#e4d7ce] bg-white px-2.5 py-1.5 text-sm tabular-nums outline-none focus:border-[#b86b77]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-[#7c6660]">
+                        Valor unit. (R$)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.01}
+                        value={item.unitPrice}
+                        onChange={(e) =>
+                          updateItem(item.id, {
+                            unitPrice: Math.max(0, parseFloat(e.target.value) || 0),
+                          })
+                        }
+                        className="w-full rounded-lg border border-[#e4d7ce] bg-white px-2.5 py-1.5 text-sm tabular-nums outline-none focus:border-[#b86b77]"
+                      />
+                    </div>
+                    <div className="sm:pb-1.5 sm:text-right">
+                      <span className="block text-[10px] text-[#8f756d] sm:hidden">
+                        Subtotal
+                      </span>
+                      <span className="text-sm font-semibold tabular-nums text-[#3a2e2b]">
+                        {formatCurrencyBRL(calculateItemSubtotal(item))}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Remover item ${idx + 1}`}
+                      onClick={() => removeItem(item.id)}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#edd5d3] bg-[#fdf4f3] text-[#a54b47] transition hover:bg-[#fae6e4]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+
+                {draft.items.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-[#e4d7ce] bg-[#fcfaf8] py-5 text-center text-xs text-[#8f756d]">
+                    Nenhum item adicionado. Clique em “Adicionar item” acima.
+                  </p>
+                )}
+              </div>
+            </section>
+
+            {/* Conditions & notes */}
+            <section className="rounded-2xl border border-[#ebe0d7] bg-white p-5 shadow-xs">
+              <h3 className="text-sm font-semibold text-[#3a2e2b]">
+                Condições e observações
+              </h3>
+              <div className="mt-4 space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Prazo de produção / entrega
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.deliveryTime}
+                    onChange={(e) => updateDraftField('deliveryTime', e.target.value)}
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Condições de pagamento
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.paymentTerms}
+                    onChange={(e) => updateDraftField('paymentTerms', e.target.value)}
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Observações adicionais
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={draft.notes}
+                    onChange={(e) => updateDraftField('notes', e.target.value)}
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
+                  />
+                </div>
+              </div>
+            </section>
+          </div>
+
+          {/* Right summary sidebar */}
+          <aside className="space-y-4">
+            <section className="rounded-2xl border border-[#ebe0d7] bg-white p-5 shadow-xs">
+              <h3 className="text-sm font-semibold text-[#3a2e2b]">
+                Resumo financeiro
+              </h3>
+
+              <div className="mt-4 space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Desconto (R$)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.01}
+                    value={draft.discount}
+                    onChange={(e) =>
+                      updateDraftField(
+                        'discount',
+                        Math.max(0, parseFloat(e.target.value) || 0),
+                      )
+                    }
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm tabular-nums outline-none focus:border-[#b86b77] focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                    Frete / Entrega (R$)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.01}
+                    value={draft.shipping}
+                    onChange={(e) =>
+                      updateDraftField(
+                        'shipping',
+                        Math.max(0, parseFloat(e.target.value) || 0),
+                      )
+                    }
+                    className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm tabular-nums outline-none focus:border-[#b86b77] focus:bg-white"
+                  />
+                </div>
+
+                <div className="space-y-1.5 border-t border-[#f2e9e2] pt-3 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-[#7c6660]">Subtotal</span>
+                    <span className="font-medium tabular-nums">
+                      {formatCurrencyBRL(totals.subtotal)}
+                    </span>
+                  </div>
+                  {totals.discount > 0 && (
+                    <div className="flex justify-between text-[#5e7a6b]">
+                      <span>Desconto</span>
+                      <span className="font-medium tabular-nums">
+                        - {formatCurrencyBRL(totals.discount)}
+                      </span>
+                    </div>
+                  )}
+                  {totals.shipping > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-[#7c6660]">Frete / Entrega</span>
+                      <span className="font-medium tabular-nums">
+                        {formatCurrencyBRL(totals.shipping)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl bg-[#fbf0ee] px-3.5 py-3">
+                  <span className="text-xs font-bold uppercase text-[#3a2e2b]">
+                    Total
+                  </span>
+                  <span className="text-lg font-bold tabular-nums text-[#b86b77]">
+                    {formatCurrencyBRL(totals.total)}
+                  </span>
+                </div>
+
+                <button
+                  type="submit"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#b86b77] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+                >
+                  <Printer className="h-4 w-4" />
+                  Salvar e visualizar A4 / PDF
+                </button>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-[#ebe0d7] bg-[#fcf8f5] p-4 text-[11px] leading-relaxed text-[#7c6660]">
+              <p className="font-semibold text-[#5a4540]">Logo personalizado</p>
+              <p className="mt-1">
+                Por padrão usamos o monograma vetorial da FluireStore. Se preferir,
+                envie o arquivo do seu logo (PNG/JPG/WebP) para sair no A4 e no PDF.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => logoInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#e4d7ce] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#5a4540] transition hover:bg-[#f4ece6]"
+                >
+                  <ImageUp className="h-3.5 w-3.5 text-[#b86b77]" />
+                  {customLogoDataUrl ? 'Trocar logo' : 'Enviar logo'}
+                </button>
+                {customLogoDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeCustomLogo(null);
+                      showNotice('Logo padrão da FluireStore restaurado.');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#e4d7ce] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#7c6660] transition hover:bg-[#f4ece6]"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Usar padrão
+                  </button>
+                )}
+              </div>
+            </section>
+          </aside>
+        </div>
+      </form>
+    );
+  }
+
+  // ============== VIEW: LIST ==============
+  return (
+    <div className="space-y-5">
+      {logoInput}
+
+      {feedback && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#d2e2d8] bg-[#f2f8f4] px-4 py-2.5 text-xs font-medium text-[#3d644f]">
+          <span>{feedback}</span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-[11px] underline opacity-80 hover:opacity-100"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
+      {/* Top toolbar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[#ebe0d7] bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="font-display text-2xl font-bold text-[#3a2e2b]">
+            Orçamentos FluireStore
+          </h2>
+          <p className="text-xs text-[#7c6660]">
+            Crie, acompanhe pendentes e gere folhas A4 personalizadas para impressão ou PDF
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => logoInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2.5 text-xs font-semibold text-[#5a4540] transition hover:bg-[#f4ece6]"
+          >
+            <ImageUp className="h-4 w-4 text-[#7e9a8b]" />
+            {customLogoDataUrl ? 'Trocar logo' : 'Logo da Fluire'}
+          </button>
+          <button
+            type="button"
+            onClick={handleNewQuote}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b77] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+          >
+            <FilePlus2 className="h-4 w-4" />
+            Novo orçamento
+          </button>
+        </div>
+      </div>
+
+      {/* Filters & search */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('todos')}
+            className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+              statusFilter === 'todos'
+                ? 'bg-[#3a2e2b] text-white'
+                : 'border border-[#e6dad0] bg-white text-[#6c554f] hover:bg-[#f5eee8]'
+            }`}
+          >
+            Todos ({statusCounts.todos})
+          </button>
+          {QUOTE_STATUS_ORDER.map((st) => {
+            const meta = QUOTE_STATUS_META[st];
+            const active = statusFilter === st;
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? `${meta.bgClass} ${meta.textClass} ${meta.borderClass} ring-1 ring-current/30`
+                    : 'border-[#e6dad0] bg-white text-[#6c554f] hover:bg-[#f5eee8]'
+                }`}
+              >
+                {meta.pluralLabel} ({statusCounts[st]})
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative w-full lg:w-72">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#a08881]" />
+          <input
+            type="search"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Buscar por cliente ou nº..."
+            className="w-full rounded-xl border border-[#e4d7ce] bg-white py-2 pl-9 pr-3 text-xs text-[#3a2e2b] outline-none transition focus:border-[#b86b77]"
+          />
+        </div>
+      </div>
+
+      {/* Quote list */}
+      {filteredQuotes.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[#dfd2c8] bg-white px-6 py-12 text-center">
+          <p className="font-display text-2xl font-bold text-[#5a4540]">
+            {quotes.length === 0
+              ? 'Nenhum orçamento criado ainda'
+              : 'Nenhum orçamento encontrado neste filtro'}
+          </p>
+          <p className="mt-1 text-xs text-[#8f756d]">
+            {quotes.length === 0
+              ? 'Clique em “Novo orçamento” para criar o primeiro orçamento personalizado da FluireStore.'
+              : 'Tente trocar o filtro de status ou ajustar a busca.'}
+          </p>
+          {quotes.length === 0 && (
+            <button
+              type="button"
+              onClick={handleNewQuote}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#b86b77] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+            >
+              <Plus className="h-4 w-4" />
+              Criar primeiro orçamento
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filteredQuotes.map((quote) => {
+            const totals = calculateQuoteTotals(quote);
+            const meta = QUOTE_STATUS_META[quote.status];
+            return (
+              <article
+                key={quote.id}
+                className="flex flex-col gap-4 rounded-2xl border border-[#ebe0d7] bg-white p-4 shadow-xs transition hover:border-[#dfc9c0] lg:flex-row lg:items-center lg:justify-between"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-lg bg-[#fbf0ee] px-2.5 py-0.5 text-xs font-bold text-[#a55966]">
+                      #{quote.number}
+                    </span>
+                    <select
+                      aria-label={`Alterar status do orçamento ${quote.number}`}
+                      value={quote.status}
+                      onChange={(e) =>
+                        handleQuickStatusChange(
+                          quote.id,
+                          e.target.value as QuoteStatus,
+                        )
+                      }
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold outline-none ${meta.bgClass} ${meta.textClass} ${meta.borderClass}`}
+                    >
+                      {QUOTE_STATUS_ORDER.map((st) => (
+                        <option key={st} value={st}>
+                          {QUOTE_STATUS_META[st].label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-[11px] text-[#8f756d]">
+                      Emissão: {formatDateBR(quote.createdAt)} · Válido até{' '}
+                      {formatDateBR(quote.validUntil)}
+                    </span>
+                  </div>
+
+                  <p className="truncate text-sm font-bold text-[#3a2e2b]">
+                    {quote.clientName.trim() || 'Cliente não informado'}
+                  </p>
+                  <p className="text-xs text-[#7c6660]">
+                    {quote.items.length}{' '}
+                    {quote.items.length === 1 ? 'item' : 'itens'}
+                    {quote.clientPhone.trim() ? ` · ${quote.clientPhone.trim()}` : ''}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 lg:justify-end">
+                  <div className="text-left lg:text-right">
+                    <span className="block text-[10px] uppercase tracking-wider text-[#8f756d]">
+                      Valor total
+                    </span>
+                    <span className="text-base font-bold tabular-nums text-[#b86b77]">
+                      {formatCurrencyBRL(totals.total)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPreview(quote.id)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#7e9a8b] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#6d8879]"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Ver / PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleEditQuote(quote)}
+                      aria-label={`Editar orçamento ${quote.number}`}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-xs font-semibold text-[#5a4540] transition hover:bg-[#f4ece6]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicate(quote)}
+                      aria-label={`Duplicar orçamento ${quote.number}`}
+                      title="Duplicar orçamento"
+                      className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] text-[#6c554f] transition hover:bg-[#f4ece6]"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(quote)}
+                      aria-label={`Excluir orçamento ${quote.number}`}
+                      title="Excluir orçamento"
+                      className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#edd5d3] bg-[#fdf4f3] text-[#a54b47] transition hover:bg-[#fae6e4]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
