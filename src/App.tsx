@@ -1,9 +1,11 @@
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   Download,
   Eraser,
   FileText,
+  Layers,
   LayoutGrid,
   LogOut,
   Printer,
@@ -79,9 +81,11 @@ export function App() {
   const [currentSession, setCurrentSession] = useState<AuthSession | null>(() =>
     loadAuthSession(),
   );
-  const [activeTab, setActiveTab] = useState<'moldes' | 'orcamentos' | 'admin'>(
-    'moldes',
+  const [activeTab, setActiveTab] = useState<'producao' | 'orcamentos' | 'admin'>(
+    'producao',
   );
+  const [productionSubTab, setProductionSubTab] = useState<'moldes'>('moldes');
+  const [productionMenuOpen, setProductionMenuOpen] = useState<boolean>(false);
   const [quotes, setQuotes] = useState<Quote[]>(() => loadQuotes());
   const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string | null>(() =>
     loadCustomLogo(),
@@ -100,8 +104,35 @@ export function App() {
   const multiInputRef = useRef<HTMLInputElement>(null);
   const singleInputRef = useRef<HTMLInputElement>(null);
   const pendingTargetSlotRef = useRef<number | null>(null);
+  const productionMenuRef = useRef<HTMLDivElement>(null);
   const slotsRef = useRef(slots);
   slotsRef.current = slots;
+
+  useEffect(() => {
+    if (!productionMenuOpen) return;
+
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        productionMenuRef.current &&
+        !productionMenuRef.current.contains(event.target as Node)
+      ) {
+        setProductionMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setProductionMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [productionMenuOpen]);
 
   useEffect(() => {
     return () => {
@@ -443,14 +474,18 @@ export function App() {
 
   const handleLoginSuccess = (session: AuthSession) => {
     setCurrentSession(session);
-    setActiveTab('moldes');
+    setActiveTab('producao');
+    setProductionSubTab('moldes');
+    setProductionMenuOpen(false);
   };
 
   const handleLogout = () => {
     clearAuthSession();
     setSwapSourceIndex(null);
     setCurrentSession(null);
-    setActiveTab('moldes');
+    setActiveTab('producao');
+    setProductionSubTab('moldes');
+    setProductionMenuOpen(false);
   };
 
   const handleChangeUsers = (nextUsers: UserAccount[], updatedUser?: UserAccount) => {
@@ -465,7 +500,8 @@ export function App() {
       setCurrentSession(nextSession);
       saveAuthSession(nextSession);
       if (nextSession.role !== 'admin' && activeTab === 'admin') {
-        setActiveTab('moldes');
+        setActiveTab('producao');
+        setProductionSubTab('moldes');
       }
     }
   };
@@ -543,7 +579,7 @@ export function App() {
         />
 
         {/* Header */}
-        <header className="border-b border-[#ebe0d7] bg-white/90 backdrop-blur-sm">
+        <header className="relative z-30 border-b border-[#ebe0d7] bg-white/90 backdrop-blur-sm">
           <div className="mx-auto max-w-6xl space-y-3 px-4 py-4 sm:px-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex flex-col gap-1">
@@ -551,8 +587,8 @@ export function App() {
                   customLogoDataUrl={customLogoDataUrl}
                   size="sm"
                   subtitle={
-                    activeTab === 'moldes'
-                      ? `MOLDES A4 (${PAGE_WIDTH_MM} × ${PAGE_HEIGHT_MM} MM · ${SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} × ${SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} MM)`
+                    activeTab === 'producao'
+                      ? `PRODUÇÃO · MOLDES A4 (${PAGE_WIDTH_MM} × ${PAGE_HEIGHT_MM} MM · ${SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} × ${SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} MM)`
                       : activeTab === 'orcamentos'
                         ? 'ORÇAMENTOS PERSONALIZADOS'
                         : 'PAINEL ADMINISTRATIVO'
@@ -565,21 +601,71 @@ export function App() {
                   aria-label="Menu principal"
                   className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-[#ebe0d7] bg-[#faf7f4] p-1"
                 >
+                  <div ref={productionMenuRef} className="relative">
+                    <button
+                      type="button"
+                      aria-expanded={productionMenuOpen}
+                      aria-haspopup="menu"
+                      onClick={() => {
+                        setProductionMenuOpen((prev) => !prev);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                        activeTab === 'producao'
+                          ? 'bg-white text-[#b86b77] shadow-2xs ring-1 ring-[#ebe0d7]'
+                          : 'text-[#7c6660] hover:text-[#3a2e2b]'
+                      }`}
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      Produção
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          productionMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {productionMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Submenu de Produção"
+                        className="absolute left-0 top-full z-40 mt-2 w-60 rounded-2xl border border-[#ebe0d7] bg-white p-1.5 shadow-[0_14px_32px_rgba(74,52,46,0.12)]"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setActiveTab('producao');
+                            setProductionSubTab('moldes');
+                            setProductionMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition ${
+                            activeTab === 'producao' && productionSubTab === 'moldes'
+                              ? 'bg-[#fbf0ee] text-[#a55966]'
+                              : 'text-[#4f3e39] hover:bg-[#faf7f4]'
+                          }`}
+                        >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-[#b86b77] ring-1 ring-[#eed8d4]">
+                            <LayoutGrid className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <span className="block text-xs font-semibold">
+                              Moldes
+                            </span>
+                            <span className="block text-[10px] text-[#8f756d]">
+                              Foto-Ímã · {SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} ×{' '}
+                              {SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} mm
+                            </span>
+                          </div>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('moldes')}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                      activeTab === 'moldes'
-                        ? 'bg-white text-[#b86b77] shadow-2xs ring-1 ring-[#ebe0d7]'
-                        : 'text-[#7c6660] hover:text-[#3a2e2b]'
-                    }`}
-                  >
-                    <LayoutGrid className="h-3.5 w-3.5" />
-                    Moldes Foto-Ímã
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('orcamentos')}
+                    onClick={() => {
+                      setActiveTab('orcamentos');
+                      setProductionMenuOpen(false);
+                    }}
                     className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                       activeTab === 'orcamentos'
                         ? 'bg-white text-[#b86b77] shadow-2xs ring-1 ring-[#ebe0d7]'
@@ -597,7 +683,10 @@ export function App() {
                   {currentSession.role === 'admin' && (
                     <button
                       type="button"
-                      onClick={() => setActiveTab('admin')}
+                      onClick={() => {
+                        setActiveTab('admin');
+                        setProductionMenuOpen(false);
+                      }}
                       className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                         activeTab === 'admin'
                           ? 'bg-white text-[#b86b77] shadow-2xs ring-1 ring-[#ebe0d7]'
@@ -631,39 +720,62 @@ export function App() {
               </div>
             </div>
 
-            {activeTab === 'moldes' && (
-              <div className="flex flex-col gap-2 border-t border-[#f2e9e2] pt-3 sm:flex-row sm:flex-wrap sm:items-center">
-                <button
-                  type="button"
-                  onClick={() => multiInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#b86b77] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
-                >
-                  <Upload className="h-4 w-4" />
-                  Carregar várias fotos
-                </button>
+            {activeTab === 'producao' && (
+              <div className="space-y-3 border-t border-[#f2e9e2] pt-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8f756d]">
+                    Produção
+                  </span>
+                  <span className="text-[#c9b8ae]">/</span>
+                  <button
+                    type="button"
+                    onClick={() => setProductionSubTab('moldes')}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                      productionSubTab === 'moldes'
+                        ? 'border-[#e8cfc9] bg-[#fbf0ee] text-[#a55966]'
+                        : 'border-[#e6dad0] bg-white text-[#6c554f] hover:bg-[#f5eee8]'
+                    }`}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    Moldes
+                  </button>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cac0] bg-white px-4 py-2.5 text-xs font-semibold text-[#443430] shadow-2xs transition hover:bg-[#f7f1ec]"
-                >
-                  <Printer className="h-4 w-4 text-[#7e9a8b]" />
-                  Imprimir A4
-                </button>
+                {productionSubTab === 'moldes' && (
+                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                    <button
+                      type="button"
+                      onClick={() => multiInputRef.current?.click()}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#b86b77] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+                    >
+                      <Upload className="h-4 w-4" />
+                      Carregar várias fotos
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => void handleDownloadPdf()}
-                  disabled={isExportingPdf}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#7e9a8b] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#6d8879] disabled:opacity-60"
-                >
-                  <Download className="h-4 w-4" />
-                  {isExportingPdf ? 'Gerando PDF...' : 'Baixar PDF A4'}
-                </button>
+                    <button
+                      type="button"
+                      onClick={handlePrint}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cac0] bg-white px-4 py-2.5 text-xs font-semibold text-[#443430] shadow-2xs transition hover:bg-[#f7f1ec]"
+                    >
+                      <Printer className="h-4 w-4 text-[#7e9a8b]" />
+                      Imprimir A4
+                    </button>
 
-                <p className="max-w-md rounded-xl border border-[#efe4dc] bg-[#fcf8f5] px-3 py-1.5 text-[11px] leading-snug text-[#6c554f]">
-                  Selecione papel A4, tamanho real (100%) e desative cabeçalhos e rodapés. Desmarque ‘Ajustar à página’.
-                </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadPdf()}
+                      disabled={isExportingPdf}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#7e9a8b] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#6d8879] disabled:opacity-60"
+                    >
+                      <Download className="h-4 w-4" />
+                      {isExportingPdf ? 'Gerando PDF...' : 'Baixar PDF A4'}
+                    </button>
+
+                    <p className="max-w-md rounded-xl border border-[#efe4dc] bg-[#fcf8f5] px-3 py-1.5 text-[11px] leading-snug text-[#6c554f]">
+                      Selecione papel A4, tamanho real (100%) e desative cabeçalhos e rodapés. Desmarque ‘Ajustar à página’.
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -850,7 +962,7 @@ export function App() {
       </div>
 
       {/* Dedicated clean A4 print sheet (photo magnets OR quote) */}
-      {activeTab === 'moldes' ? (
+      {activeTab === 'producao' && productionSubTab === 'moldes' ? (
         <PrintSheet slots={slots} showCutOutline={showCutOutline} />
       ) : activeTab === 'orcamentos' && activePrintQuote ? (
         <QuoteDocument
