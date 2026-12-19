@@ -7,10 +7,10 @@ import {
   EyeOff,
   Lock,
   Mail,
-  Sparkles,
   User,
 } from 'lucide-react';
 import React, { useState } from 'react';
+import defaultFluireLogo from '../assets/fluire-logo.png';
 import {
   authenticateUser,
   buildPasswordRecoveryMailto,
@@ -120,10 +120,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     <div className="flex min-h-screen flex-col items-center justify-center bg-[#faf7f4] px-4 py-10 text-[#3a2e2b]">
       <div className="w-full max-w-md rounded-3xl border border-[#ebe0d7] bg-white p-7 shadow-[0_18px_50px_rgba(74,52,46,0.08)] sm:p-8">
         <div className="flex flex-col items-center text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#eed8d4] bg-[#fbf0ee] text-[#b86b77] shadow-2xs">
-            <Sparkles className="h-6 w-6" />
-          </div>
-          <h1 className="font-display mt-4 text-3xl font-bold tracking-tight text-[#3a2e2b]">
+          <img
+            src={defaultFluireLogo}
+            alt="Logo Fluire"
+            className="h-24 w-24 object-contain"
+          />
+          <h1 className="font-display mt-3 text-3xl font-bold tracking-tight text-[#3a2e2b]">
             FluireStore | Moldes para Foto-Ímã
           </h1>
           <p className="mt-1 text-xs text-[#7c6660]">

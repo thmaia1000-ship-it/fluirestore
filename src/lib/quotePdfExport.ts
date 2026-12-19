@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import defaultFluireLogo from '../assets/fluire-logo.png';
 import { PAGE_HEIGHT_MM, PAGE_WIDTH_MM } from './layout';
 import {
   calculateItemSubtotal,
@@ -49,11 +50,35 @@ function getImageFormatFromDataUrl(dataUrl: string): 'PNG' | 'JPEG' | 'WEBP' {
   return 'JPEG';
 }
 
-function loadImageDimensions(src: string): Promise<{ width: number; height: number }> {
+function loadLogoImage(
+  src: string,
+): Promise<{ dataUrl: string; width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-    img.onerror = () => reject(new Error('Falha ao carregar logo personalizado.'));
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const width = img.naturalWidth;
+      const height = img.naturalHeight;
+      if (src.startsWith('data:image/')) {
+        resolve({ dataUrl: src, width, height });
+        return;
+      }
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas indisponível.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        resolve({ dataUrl: canvas.toDataURL('image/png'), width, height });
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error('Falha ao carregar logo Fluire.'));
     img.src = src;
   });
 }
@@ -65,17 +90,18 @@ async function drawHeaderLogo(
   size: number,
   customLogoDataUrl?: string | null,
 ): Promise<void> {
-  if (customLogoDataUrl && typeof Image !== 'undefined') {
+  const logoSrc = customLogoDataUrl ?? defaultFluireLogo;
+  if (logoSrc && typeof Image !== 'undefined') {
     try {
-      const dims = await loadImageDimensions(customLogoDataUrl);
-      const scale = Math.min(size / dims.width, size / dims.height);
-      const drawW = dims.width * scale;
-      const drawH = dims.height * scale;
+      const loaded = await loadLogoImage(logoSrc);
+      const scale = Math.min(size / loaded.width, size / loaded.height);
+      const drawW = loaded.width * scale;
+      const drawH = loaded.height * scale;
       const drawX = x + (size - drawW) / 2;
       const drawY = y + (size - drawH) / 2;
       doc.addImage(
-        customLogoDataUrl,
-        getImageFormatFromDataUrl(customLogoDataUrl),
+        loaded.dataUrl,
+        getImageFormatFromDataUrl(loaded.dataUrl),
         drawX,
         drawY,
         drawW,
@@ -83,7 +109,7 @@ async function drawHeaderLogo(
       );
       return;
     } catch {
-      // Fallback to vector monogram if custom image cannot be decoded
+      // Fallback to vector monogram if image cannot be decoded
     }
   }
 
@@ -122,20 +148,20 @@ export async function generateQuotePdf(
   doc.line(0, 46, PAGE_WIDTH_MM, 46);
 
   // Brand logo + wordmark
-  await drawHeaderLogo(doc, marginX, 14, 22, options.customLogoDataUrl);
+  await drawHeaderLogo(doc, marginX, 12, 28, options.customLogoDataUrl);
 
   doc.setFont('times', 'bold');
   doc.setFontSize(24);
   doc.setTextColor(...TEXT_DARK);
-  doc.text('Fluire', marginX + 26, 25);
+  doc.text('Fluire', marginX + 32, 25);
   const fluireWidth = doc.getTextWidth('Fluire');
   doc.setTextColor(...BRAND_MAUVE);
-  doc.text('Store', marginX + 26 + fluireWidth, 25);
+  doc.text('Store', marginX + 32 + fluireWidth, 25);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
   doc.setTextColor(...BRAND_SAGE);
-  doc.text('PAPELARIA PERSONALIZADA', marginX + 26, 30.5);
+  doc.text('PAPELARIA PERSONALIZADA', marginX + 32, 30.5);
 
   // Quote meta block (right aligned)
   const rightX = PAGE_WIDTH_MM - marginX;

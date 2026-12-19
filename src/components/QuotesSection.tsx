@@ -758,8 +758,8 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
             <section className="rounded-2xl border border-[#ebe0d7] bg-[#fcf8f5] p-4 text-[11px] leading-relaxed text-[#7c6660]">
               <p className="font-semibold text-[#5a4540]">Logo personalizado</p>
               <p className="mt-1">
-                Por padrão usamos o monograma vetorial da FluireStore. Se preferir,
-                envie o arquivo do seu logo (PNG/JPG/WebP) para sair no A4 e no PDF.
+                O logo oficial da Fluire já é usado por padrão. Se preferir, envie
+                outro arquivo (PNG/JPG/WebP) para sair no A4 e no PDF.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
