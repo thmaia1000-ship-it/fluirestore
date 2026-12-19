@@ -616,7 +616,8 @@ export function App() {
                           Contorno de recorte
                         </span>
                         <span className="mt-0.5 block text-[11px] leading-snug text-[#7c6660]">
-                          Linha fina por dentro dos limites (60,3 × 60,1 mm) na prévia,
+                          Linha fina por dentro dos limites ({SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} ×{' '}
+                          {SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} mm) na prévia,
                           impressão e PDF.
                         </span>
                       </div>

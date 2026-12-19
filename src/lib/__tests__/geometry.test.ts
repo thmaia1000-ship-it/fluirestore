@@ -93,7 +93,7 @@ describe('Geometria física A4 e grade 3×4', () => {
   test('dimensões exatas do papel, moldes, espaçamentos e margens', () => {
     expect(PAGE_WIDTH_MM).toBe(210);
     expect(PAGE_HEIGHT_MM).toBe(297);
-    expect(SLOT_WIDTH_MM).toBe(60.3);
+    expect(SLOT_WIDTH_MM).toBe(60.1);
     expect(SLOT_HEIGHT_MM).toBe(60.1);
     expect(GAP_X_MM).toBe(5);
     expect(GAP_Y_MM).toBe(5);
@@ -101,13 +101,13 @@ describe('Geometria física A4 e grade 3×4', () => {
     expect(ROWS).toBe(4);
     expect(TOTAL_SLOTS).toBe(12);
 
-    expect(GRID_WIDTH_MM).toBeCloseTo(190.9, 4);
+    expect(GRID_WIDTH_MM).toBeCloseTo(190.3, 4);
     expect(GRID_HEIGHT_MM).toBeCloseTo(255.4, 4);
-    expect(MARGIN_X_MM).toBeCloseTo(9.55, 4);
+    expect(MARGIN_X_MM).toBeCloseTo(9.85, 4);
     expect(MARGIN_Y_MM).toBeCloseTo(20.8, 4);
 
     expect(GUIDE_SIZE_MM).toBe(50);
-    expect(GUIDE_INSET_X_MM).toBeCloseTo(5.15, 4);
+    expect(GUIDE_INSET_X_MM).toBeCloseTo(5.05, 4);
     expect(GUIDE_INSET_Y_MM).toBeCloseTo(5.05, 4);
   });
 
@@ -115,9 +115,9 @@ describe('Geometria física A4 e grade 3×4', () => {
     expect(ALL_SLOT_RECTS).toHaveLength(12);
 
     const first = getSlotRect(0);
-    expect(first.x).toBeCloseTo(9.55, 4);
+    expect(first.x).toBeCloseTo(9.85, 4);
     expect(first.y).toBeCloseTo(20.8, 4);
-    expect(first.width).toBe(60.3);
+    expect(first.width).toBe(60.1);
     expect(first.height).toBe(60.1);
 
     const second = getSlotRect(1);
@@ -129,7 +129,7 @@ describe('Geometria física A4 e grade 3×4', () => {
     expect(row2.y - (first.y + first.height)).toBeCloseTo(5, 4);
 
     const last = getSlotRect(11);
-    expect(PAGE_WIDTH_MM - (last.x + last.width)).toBeCloseTo(9.55, 4);
+    expect(PAGE_WIDTH_MM - (last.x + last.width)).toBeCloseTo(9.85, 4);
     expect(PAGE_HEIGHT_MM - (last.y + last.height)).toBeCloseTo(20.8, 4);
   });
 });
@@ -160,7 +160,7 @@ describe('Matemática de recorte (cropMath)', () => {
           // Zero aspect distortion
           expect(metrics.drawWidthMm / metrics.drawHeightMm).toBeCloseTo(w / h, 6);
 
-          // All 4 corners of 60.3 x 60.1 mm slot stay covered even under extreme pan request
+          // All 4 corners of 60.1 x 60.1 mm slot stay covered even under extreme pan request
           expect(
             slotCornersCoveredByImage(
               w,
@@ -263,7 +263,7 @@ describe('Matemática de recorte (cropMath)', () => {
         expect(bg.centerXMm).toBeCloseTo(SLOT_WIDTH_MM / 2, 6);
         expect(bg.centerYMm).toBeCloseTo(SLOT_HEIGHT_MM / 2, 6);
 
-        // Background corners must cover all 4 corners of 60.3 x 60.1 mm
+        // Background corners must cover all 4 corners of 60.1 x 60.1 mm
         const rad = (bg.rotationDeg * Math.PI) / 180;
         const cos = Math.cos(rad);
         const sin = Math.sin(rad);
@@ -289,7 +289,7 @@ describe('Matemática de recorte (cropMath)', () => {
 });
 
 describe('Exportação PDF A4 (generateSheetPdf)', () => {
-  test('folha parcialmente preenchida gera exatamente 1 página A4 com moldes em 60,3 × 60,1 mm e espaços vazios em branco', async () => {
+  test('folha parcialmente preenchida gera exatamente 1 página A4 com moldes em 60,1 × 60,1 mm e espaços vazios em branco', async () => {
     const partialSlots: (SlotPhoto | null)[] = Array.from({ length: 12 }, () => null);
     partialSlots[0] = makeMockPhoto('p0', 2400, 1600);
     partialSlots[4] = makeMockPhoto('p4', 1000, 2000);

@@ -1,6 +1,6 @@
 # FluireStore | Moldes para Foto-Ímã
 
-Aplicação web para montar folhas A4 de produção da FluireStore com 12 moldes de foto-ímã (`60,3 × 60,1 mm`) em grade `3 × 4` centralizada, com edição individual de enquadramento, guia de `5 × 5 cm` no editor, contorno de recorte opcional, impressão A4 em tamanho real e exportação para PDF A4 100% no navegador.
+Aplicação web para montar folhas A4 de produção da FluireStore com 12 moldes de foto-ímã (`60,1 × 60,1 mm`) em grade `3 × 4` centralizada, com edição individual de enquadramento, guia de `5 × 5 cm` no editor, contorno de recorte opcional, impressão A4 em tamanho real e exportação para PDF A4 100% no navegador.
 
 ## Rodar localmente
 
