@@ -8,10 +8,12 @@ import {
   LogOut,
   Printer,
   Scissors,
+  ShieldCheck,
   SquareDashed,
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { AdminPanel } from './components/AdminPanel';
 import { FluireLogo } from './components/FluireLogo';
 import { LoginPage } from './components/LoginPage';
 import { PrintSheet } from './components/PrintSheet';
@@ -19,7 +21,19 @@ import { QuoteDocument } from './components/QuoteDocument';
 import { QuotesSection } from './components/QuotesSection';
 import { SheetPreview } from './components/SheetPreview';
 import { SlotEditorPanel } from './components/SlotEditorPanel';
-import { clearAuthSession, isAuthenticated } from './lib/auth';
+import {
+  clearAuthSession,
+  createSessionFromUser,
+  loadAuthSession,
+  loadResetRequests,
+  loadUsers,
+  saveAuthSession,
+  saveResetRequests,
+  saveUsers,
+  type AuthSession,
+  type PasswordResetRequest,
+  type UserAccount,
+} from './lib/auth';
 import {
   loadCustomLogo,
   loadQuotes,
@@ -58,10 +72,16 @@ interface NoticeState {
 const ACCEPTED_INPUT = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
 
 export function App() {
-  const [authenticated, setAuthenticated] = useState<boolean>(() =>
-    isAuthenticated(),
+  const [users, setUsers] = useState<UserAccount[]>(() => loadUsers());
+  const [resetRequests, setResetRequests] = useState<PasswordResetRequest[]>(() =>
+    loadResetRequests(),
   );
-  const [activeTab, setActiveTab] = useState<'moldes' | 'orcamentos'>('moldes');
+  const [currentSession, setCurrentSession] = useState<AuthSession | null>(() =>
+    loadAuthSession(),
+  );
+  const [activeTab, setActiveTab] = useState<'moldes' | 'orcamentos' | 'admin'>(
+    'moldes',
+  );
   const [quotes, setQuotes] = useState<Quote[]>(() => loadQuotes());
   const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string | null>(() =>
     loadCustomLogo(),
@@ -421,10 +441,46 @@ export function App() {
     }
   };
 
+  const handleLoginSuccess = (session: AuthSession) => {
+    setCurrentSession(session);
+    setActiveTab('moldes');
+  };
+
   const handleLogout = () => {
     clearAuthSession();
     setSwapSourceIndex(null);
-    setAuthenticated(false);
+    setCurrentSession(null);
+    setActiveTab('moldes');
+  };
+
+  const handleChangeUsers = (nextUsers: UserAccount[], updatedUser?: UserAccount) => {
+    setUsers(nextUsers);
+    saveUsers(nextUsers);
+    if (updatedUser && currentSession && updatedUser.id === currentSession.userId) {
+      if (!updatedUser.active) {
+        handleLogout();
+        return;
+      }
+      const nextSession = createSessionFromUser(updatedUser);
+      setCurrentSession(nextSession);
+      saveAuthSession(nextSession);
+      if (nextSession.role !== 'admin' && activeTab === 'admin') {
+        setActiveTab('moldes');
+      }
+    }
+  };
+
+  const handleChangeResetRequests = (nextRequests: PasswordResetRequest[]) => {
+    setResetRequests(nextRequests);
+    saveResetRequests(nextRequests);
+  };
+
+  const handleCreateResetRequest = (request: PasswordResetRequest) => {
+    setResetRequests((prev) => {
+      const next = [request, ...prev];
+      saveResetRequests(next);
+      return next;
+    });
   };
 
   const handleChangeQuotes = (nextQuotes: Quote[]) => {
@@ -438,9 +494,18 @@ export function App() {
   };
 
   const pendingQuotesCount = quotes.filter((q) => q.status === 'pendente').length;
+  const pendingResetsCount = resetRequests.filter(
+    (r) => r.status === 'pendente',
+  ).length;
 
-  if (!authenticated) {
-    return <LoginPage onLoginSuccess={() => setAuthenticated(true)} />;
+  if (!currentSession) {
+    return (
+      <LoginPage
+        users={users}
+        onLoginSuccess={handleLoginSuccess}
+        onCreateResetRequest={handleCreateResetRequest}
+      />
+    );
   }
 
   const selectedPhoto = selectedIndex !== null ? slots[selectedIndex] : null;
@@ -488,7 +553,9 @@ export function App() {
                   subtitle={
                     activeTab === 'moldes'
                       ? `MOLDES A4 (${PAGE_WIDTH_MM} × ${PAGE_HEIGHT_MM} MM · ${SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} × ${SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} MM)`
-                      : 'ORÇAMENTOS PERSONALIZADOS'
+                      : activeTab === 'orcamentos'
+                        ? 'ORÇAMENTOS PERSONALIZADOS'
+                        : 'PAINEL ADMINISTRATIVO'
                   }
                 />
               </div>
@@ -496,7 +563,7 @@ export function App() {
               <div className="flex flex-wrap items-center gap-2">
                 <nav
                   aria-label="Menu principal"
-                  className="inline-flex items-center gap-1 rounded-2xl border border-[#ebe0d7] bg-[#faf7f4] p-1"
+                  className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-[#ebe0d7] bg-[#faf7f4] p-1"
                 >
                   <button
                     type="button"
@@ -527,7 +594,30 @@ export function App() {
                       </span>
                     )}
                   </button>
+                  {currentSession.role === 'admin' && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('admin')}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                        activeTab === 'admin'
+                          ? 'bg-white text-[#b86b77] shadow-2xs ring-1 ring-[#ebe0d7]'
+                          : 'text-[#7c6660] hover:text-[#3a2e2b]'
+                      }`}
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Administração
+                      {pendingResetsCount > 0 && (
+                        <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#fbf0ee] px-1 text-[10px] font-bold text-[#a55966] ring-1 ring-[#e8cfc9]">
+                          {pendingResetsCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </nav>
+
+                <span className="hidden rounded-xl bg-[#faf7f4] px-2.5 py-1.5 text-[11px] font-medium text-[#7c6660] ring-1 ring-[#ebe0d7] sm:inline-flex">
+                  @{currentSession.username}
+                </span>
 
                 <button
                   type="button"
@@ -581,7 +671,15 @@ export function App() {
 
         {/* Main Workspace */}
         <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-          {activeTab === 'orcamentos' ? (
+          {activeTab === 'admin' && currentSession.role === 'admin' ? (
+            <AdminPanel
+              users={users}
+              currentSession={currentSession}
+              resetRequests={resetRequests}
+              onChangeUsers={handleChangeUsers}
+              onChangeResetRequests={handleChangeResetRequests}
+            />
+          ) : activeTab === 'orcamentos' ? (
             <QuotesSection
               quotes={quotes}
               customLogoDataUrl={customLogoDataUrl}
@@ -754,15 +852,13 @@ export function App() {
       {/* Dedicated clean A4 print sheet (photo magnets OR quote) */}
       {activeTab === 'moldes' ? (
         <PrintSheet slots={slots} showCutOutline={showCutOutline} />
-      ) : (
-        activePrintQuote && (
-          <QuoteDocument
-            quote={activePrintQuote}
-            customLogoDataUrl={customLogoDataUrl}
-            mode="print"
-          />
-        )
-      )}
+      ) : activeTab === 'orcamentos' && activePrintQuote ? (
+        <QuoteDocument
+          quote={activePrintQuote}
+          customLogoDataUrl={customLogoDataUrl}
+          mode="print"
+        />
+      ) : null}
     </>
   );
 }
