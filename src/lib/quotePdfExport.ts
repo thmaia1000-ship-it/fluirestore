@@ -15,6 +15,9 @@ export interface QuotePdfOptions {
   compress?: boolean;
 }
 
+const LOGO_BRONZE_DARK: [number, number, number] = [158, 112, 82]; // #9e7052
+const LOGO_BRONZE_GOLD: [number, number, number] = [199, 141, 98]; // #c78d62
+const LOGO_BRONZE_MUTED: [number, number, number] = [176, 137, 107]; // #b0896b
 const BRAND_MAUVE: [number, number, number] = [184, 107, 119]; // #b86b77
 const BRAND_SAGE: [number, number, number] = [126, 154, 139]; // #7e9a8b
 const BRAND_BLUSH: [number, number, number] = [251, 240, 238]; // #fbf0ee
@@ -72,6 +75,7 @@ function loadLogoImage(
           reject(new Error('Canvas indisponível.'));
           return;
         }
+        ctx.clearRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0);
         resolve({ dataUrl: canvas.toDataURL('image/png'), width, height });
       } catch (err) {
@@ -152,15 +156,15 @@ export async function generateQuotePdf(
 
   doc.setFont('times', 'bold');
   doc.setFontSize(24);
-  doc.setTextColor(...TEXT_DARK);
+  doc.setTextColor(...LOGO_BRONZE_DARK);
   doc.text('Fluire', marginX + 32, 25);
   const fluireWidth = doc.getTextWidth('Fluire');
-  doc.setTextColor(...BRAND_MAUVE);
+  doc.setTextColor(...LOGO_BRONZE_GOLD);
   doc.text('Store', marginX + 32 + fluireWidth, 25);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
-  doc.setTextColor(...BRAND_SAGE);
+  doc.setTextColor(...LOGO_BRONZE_MUTED);
   doc.text('PAPELARIA PERSONALIZADA', marginX + 32, 30.5);
 
   // Quote meta block (right aligned)
@@ -396,7 +400,7 @@ export async function generateQuotePdf(
 
     doc.setFont('times', 'italic');
     doc.setFontSize(9.5);
-    doc.setTextColor(...BRAND_MAUVE);
+    doc.setTextColor(...LOGO_BRONZE_DARK);
     doc.text(
       'FluireStore · Papelaria personalizada feita com carinho',
       PAGE_WIDTH_MM / 2,

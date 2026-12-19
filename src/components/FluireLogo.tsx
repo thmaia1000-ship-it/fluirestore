@@ -45,13 +45,13 @@ export const FluireLogo: React.FC<FluireLogoProps> = ({
 
       <div className="leading-none">
         <span
-          className={`font-display block font-bold tracking-tight text-[#3a2e2b] ${cfg.title}`}
+          className={`font-display block font-bold tracking-tight text-[#9e7052] ${cfg.title}`}
         >
-          Fluire<span className="text-[#b86b77]">Store</span>
+          Fluire<span className="text-[#c78d62]">Store</span>
         </span>
         {showSubtitle && (
           <span
-            className={`mt-1 block font-semibold tracking-[0.18em] text-[#7e9a8b] ${cfg.subtitle}`}
+            className={`mt-1 block font-semibold tracking-[0.18em] text-[#b0896b] ${cfg.subtitle}`}
           >
             {subtitle}
           </span>

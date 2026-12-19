@@ -223,7 +223,7 @@ export const QuoteDocument: React.FC<QuoteDocumentProps> = ({
         {/* Footer */}
         <div className="mt-auto shrink-0">
           <div className="mx-7 border-t border-[#ebe0d7] py-4 text-center sm:mx-10">
-            <p className="font-display text-base italic text-[#b86b77]">
+            <p className="font-display text-base italic text-[#9e7052]">
               FluireStore · Papelaria personalizada feita com carinho
             </p>
             <p className="mt-0.5 text-[11px] text-[#8f756d]">
