@@ -1,12 +1,14 @@
 services:
   - type: web
     name: fluirestore-moldes-foto-ima
-    runtime: static
+    runtime: node
     buildCommand: npm install && npm run build
-    staticPublishPath: ./dist
+    startCommand: npm start
     envVars:
       - key: NODE_VERSION
         value: 22.14.0
+      - key: DATA_DIR
+        value: ./data
     headers:
       - path: /*
         name: X-Frame-Options
@@ -14,7 +16,3 @@ services:
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html

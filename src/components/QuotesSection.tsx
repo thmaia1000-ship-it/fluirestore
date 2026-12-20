@@ -1,20 +1,26 @@
 import {
+  AlertCircle,
   ArrowLeft,
+  Cloud,
   Copy,
   Download,
   Eye,
   FilePlus2,
+  HardDrive,
   ImageUp,
   Pencil,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
   Sparkles,
   Trash2,
+  WifiOff,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { QuoteStorageMode } from '../lib/quoteApi';
 import {
   calculateItemSubtotal,
   calculateQuoteTotals,
@@ -37,7 +43,15 @@ type StatusFilter = 'todos' | QuoteStatus;
 export interface QuotesSectionProps {
   quotes: Quote[];
   customLogoDataUrl: string | null;
-  onChangeQuotes: (nextQuotes: Quote[]) => void;
+  storageMode: QuoteStorageMode;
+  isSyncing: boolean;
+  onRefreshQuotes: () => Promise<void>;
+  onReserveNumber: () => Promise<string | null>;
+  onSaveQuote: (
+    quote: Quote,
+    isExisting: boolean,
+  ) => Promise<{ ok: true; quote: Quote } | { ok: false; error: string }>;
+  onDeleteQuote: (quoteId: string) => Promise<void>;
   onChangeCustomLogo: (dataUrl: string | null) => void;
   onActivePrintQuoteChange: (quote: Quote | null) => void;
 }
@@ -45,7 +59,12 @@ export interface QuotesSectionProps {
 export const QuotesSection: React.FC<QuotesSectionProps> = ({
   quotes,
   customLogoDataUrl,
-  onChangeQuotes,
+  storageMode,
+  isSyncing,
+  onRefreshQuotes,
+  onReserveNumber,
+  onSaveQuote,
+  onDeleteQuote,
   onChangeCustomLogo,
   onActivePrintQuoteChange,
 }) => {
@@ -55,6 +74,9 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
   const [draft, setDraft] = useState<Quote | null>(null);
   const [previewQuoteId, setPreviewQuoteId] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [isReserving, setIsReserving] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
@@ -108,13 +130,25 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
     setFeedback(text);
   };
 
-  const handleNewQuote = () => {
-    setDraft(createEmptyQuote(quotes));
+  const handleNewQuote = async () => {
+    setErrorBanner(null);
     setFeedback(null);
-    setView('edit');
+    setIsReserving(true);
+    try {
+      const nextQuote = createEmptyQuote(quotes);
+      const reserved = await onReserveNumber();
+      if (reserved) {
+        nextQuote.number = reserved;
+      }
+      setDraft(nextQuote);
+      setView('edit');
+    } finally {
+      setIsReserving(false);
+    }
   };
 
   const handleEditQuote = (quote: Quote) => {
+    setErrorBanner(null);
     setDraft({
       ...quote,
       items: quote.items.map((item) => ({ ...item })),
@@ -124,60 +158,104 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
   };
 
   const handleOpenPreview = (quoteId: string) => {
+    setErrorBanner(null);
     setPreviewQuoteId(quoteId);
     setFeedback(null);
     setView('preview');
   };
 
-  const handleQuickStatusChange = (quoteId: string, nextStatus: QuoteStatus) => {
-    const next = quotes.map((q) =>
-      q.id === quoteId
-        ? { ...q, status: nextStatus, updatedAt: new Date().toISOString() }
-        : q,
-    );
-    onChangeQuotes(next);
+  const handleQuickStatusChange = async (quoteId: string, nextStatus: QuoteStatus) => {
+    const target = quotes.find((q) => q.id === quoteId);
+    if (!target) return;
+    const updated: Quote = {
+      ...target,
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+    };
+    const res = await onSaveQuote(updated, true);
+    if (!res.ok) {
+      setErrorBanner(res.error);
+    }
   };
 
-  const handleDuplicate = (quote: Quote) => {
-    const copy = duplicateQuote(quote, quotes);
-    onChangeQuotes([copy, ...quotes]);
-    showNotice(`Orçamento #${quote.number} duplicado como #${copy.number}.`);
+  const handleDuplicate = async (quote: Quote) => {
+    setErrorBanner(null);
+    setIsReserving(true);
+    try {
+      const copy = duplicateQuote(quote, quotes);
+      const reserved = await onReserveNumber();
+      if (reserved) {
+        copy.number = reserved;
+      }
+      const res = await onSaveQuote(copy, false);
+      if (!res.ok) {
+        setErrorBanner(res.error);
+        return;
+      }
+      showNotice(`Orçamento #${quote.number} duplicado como #${res.quote.number}.`);
+    } finally {
+      setIsReserving(false);
+    }
   };
 
-  const handleDelete = (quote: Quote) => {
+  const handleDelete = async (quote: Quote) => {
     const confirmed = window.confirm(
       `Deseja excluir o orçamento #${quote.number} (${quote.clientName || 'sem cliente'})?`,
     );
     if (!confirmed) return;
-    const next = quotes.filter((q) => q.id !== quote.id);
-    onChangeQuotes(next);
+    await onDeleteQuote(quote.id);
     if (previewQuoteId === quote.id) {
       setPreviewQuoteId(null);
       setView('list');
     }
-    showNotice(`Orçamento #${quote.number} excluído.`);
+    showNotice(`Orçamento #${quote.number} excluído (numeração preservada para não repetir).`);
   };
 
-  const persistDraft = (openPreviewAfter: boolean) => {
+  const persistDraft = async (openPreviewAfter: boolean) => {
     if (!draft) return;
-    const updated: Quote = {
-      ...draft,
-      updatedAt: new Date().toISOString(),
-    };
-    const exists = quotes.some((q) => q.id === updated.id);
-    const next = exists
-      ? quotes.map((q) => (q.id === updated.id ? updated : q))
-      : [updated, ...quotes];
-    onChangeQuotes(next);
-    setDraft(updated);
+    setErrorBanner(null);
+    setIsSaving(true);
+    try {
+      const exists = quotes.some((q) => q.id === draft.id);
+      const updated: Quote = {
+        ...draft,
+        number: draft.number.trim(),
+        updatedAt: new Date().toISOString(),
+      };
+      const res = await onSaveQuote(updated, exists);
+      if (!res.ok) {
+        setErrorBanner(res.error);
+        return;
+      }
+      setDraft(res.quote);
 
-    if (openPreviewAfter) {
-      setPreviewQuoteId(updated.id);
-      setView('preview');
-      showNotice(`Orçamento #${updated.number} salvo e pronto para impressão ou PDF.`);
-    } else {
-      setView('list');
-      showNotice(`Orçamento #${updated.number} salvo.`);
+      if (openPreviewAfter) {
+        setPreviewQuoteId(res.quote.id);
+        setView('preview');
+        showNotice(`Orçamento #${res.quote.number} salvo e pronto para impressão ou PDF.`);
+      } else {
+        setView('list');
+        showNotice(`Orçamento #${res.quote.number} salvo.`);
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleReserveNewNumberForDraft = async () => {
+    if (!draft) return;
+    setErrorBanner(null);
+    setIsReserving(true);
+    try {
+      const reserved = await onReserveNumber();
+      if (reserved) {
+        setDraft((prev) => (prev ? { ...prev, number: reserved } : prev));
+        showNotice(`Novo número único reservado: #${reserved}.`);
+      } else {
+        setErrorBanner('Servidor de numeração indisponível no momento.');
+      }
+    } finally {
+      setIsReserving(false);
     }
   };
 
@@ -364,14 +442,34 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
     };
 
     return (
-      <form
+        <form
         onSubmit={(e) => {
           e.preventDefault();
-          persistDraft(true);
+          void persistDraft(true);
         }}
         className="space-y-5"
       >
         {logoInput}
+
+        {errorBanner && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#ebd0c7] bg-[#fdf3f0] px-4 py-3 text-xs font-medium text-[#94473e]"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{errorBanner}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleReserveNewNumberForDraft()}
+              disabled={isReserving}
+              className="rounded-lg border border-[#dfb4a6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#94473e] transition hover:bg-[#faf0ed] disabled:opacity-50"
+            >
+              {isReserving ? 'Gerando...' : 'Gerar próximo número único'}
+            </button>
+          </div>
+        )}
 
         <div className="flex flex-col gap-3 rounded-2xl border border-[#ebe0d7] bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
@@ -398,18 +496,20 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => persistDraft(false)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#d9cac0] bg-white px-4 py-2 text-xs font-semibold text-[#443430] transition hover:bg-[#f7f1ec]"
+              disabled={isSaving}
+              onClick={() => void persistDraft(false)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#d9cac0] bg-white px-4 py-2 text-xs font-semibold text-[#443430] transition hover:bg-[#f7f1ec] disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
-              Salvar rascunho
+              {isSaving ? 'Salvando...' : 'Salvar rascunho'}
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b77] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+              disabled={isSaving}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b77] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66] disabled:opacity-50"
             >
               <Printer className="h-4 w-4" />
-              Salvar e gerar A4 / PDF
+              {isSaving ? 'Salvando...' : 'Salvar e gerar A4 / PDF'}
             </button>
           </div>
         </div>
@@ -809,18 +909,82 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
         </div>
       )}
 
+      {errorBanner && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-2xl border border-[#ebd0c7] bg-[#fdf3f0] px-4 py-2.5 text-xs font-medium text-[#94473e]"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{errorBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorBanner(null)}
+            className="text-[11px] underline opacity-80 hover:opacity-100"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
       {/* Top toolbar */}
       <div className="flex flex-col gap-3 rounded-2xl border border-[#ebe0d7] bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="font-display text-2xl font-bold text-[#3a2e2b]">
-            Orçamentos FluireStore
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-display text-2xl font-bold text-[#3a2e2b]">
+              Orçamentos FluireStore
+            </h2>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                storageMode === 'upstash'
+                  ? 'border-[#c9dfd2] bg-[#f1f7f3] text-[#3d6b52]'
+                  : storageMode === 'file'
+                    ? 'border-[#c8dbe7] bg-[#eef4f8] text-[#3f6b84]'
+                    : 'border-[#edd1a4] bg-[#fdf5e8] text-[#9c6621]'
+              }`}
+              title={
+                storageMode === 'upstash'
+                  ? 'Numeração atômica sincronizada na nuvem entre dispositivos'
+                  : storageMode === 'file'
+                    ? 'Numeração atômica compartilhada pelo servidor local/Render'
+                    : 'Servidor compartilhado indisponível — usando apenas este navegador'
+              }
+            >
+              {storageMode === 'upstash' ? (
+                <>
+                  <Cloud className="h-3 w-3" />
+                  Sincronizado na nuvem
+                </>
+              ) : storageMode === 'file' ? (
+                <>
+                  <HardDrive className="h-3 w-3" />
+                  Numeração compartilhada
+                </>
+              ) : (
+                <>
+                  <WifiOff className="h-3 w-3" />
+                  Modo local
+                </>
+              )}
+            </span>
+          </div>
           <p className="text-xs text-[#7c6660]">
-            Crie, acompanhe pendentes e gere folhas A4 personalizadas para impressão ou PDF
+            Crie, acompanhe pendentes e gere folhas A4 personalizadas com numeração única (YYYY-NNN)
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={() => void onRefreshQuotes()}
+            title="Buscar orçamentos mais recentes de outros dispositivos"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2.5 text-xs font-semibold text-[#5a4540] transition hover:bg-[#f4ece6] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-[#7e9a8b] ${isSyncing ? 'animate-spin' : ''}`} />
+            Atualizar
+          </button>
           <button
             type="button"
             onClick={() => logoInputRef.current?.click()}
@@ -831,11 +995,12 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
           </button>
           <button
             type="button"
-            onClick={handleNewQuote}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b77] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+            disabled={isReserving}
+            onClick={() => void handleNewQuote()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b77] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66] disabled:opacity-60"
           >
             <FilePlus2 className="h-4 w-4" />
-            Novo orçamento
+            {isReserving ? 'Reservando nº...' : 'Novo orçamento'}
           </button>
         </div>
       </div>

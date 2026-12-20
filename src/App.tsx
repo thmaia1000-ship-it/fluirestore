@@ -37,6 +37,15 @@ import {
   type UserAccount,
 } from './lib/auth';
 import {
+  deleteSharedQuote,
+  fetchSharedQuotes,
+  QuoteConflictError,
+  reserveSharedQuoteNumber,
+  saveSharedQuote,
+  syncLocalQuotesToServer,
+  type QuoteStorageMode,
+} from './lib/quoteApi';
+import {
   loadCustomLogo,
   loadQuotes,
   saveCustomLogo,
@@ -87,6 +96,9 @@ export function App() {
   const [productionSubTab, setProductionSubTab] = useState<'moldes'>('moldes');
   const [productionMenuOpen, setProductionMenuOpen] = useState<boolean>(false);
   const [quotes, setQuotes] = useState<Quote[]>(() => loadQuotes());
+  const [quoteStorageMode, setQuoteStorageMode] =
+    useState<QuoteStorageMode>('local');
+  const [isSyncingQuotes, setIsSyncingQuotes] = useState<boolean>(false);
   const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string | null>(() =>
     loadCustomLogo(),
   );
@@ -519,9 +531,92 @@ export function App() {
     });
   };
 
-  const handleChangeQuotes = (nextQuotes: Quote[]) => {
-    setQuotes(nextQuotes);
-    saveQuotes(nextQuotes);
+  const quotesRef = useRef(quotes);
+  quotesRef.current = quotes;
+
+  const refreshQuotesFromServer = async (syncLocalFirst = false) => {
+    setIsSyncingQuotes(true);
+    try {
+      const localItems = quotesRef.current;
+      const result =
+        syncLocalFirst && localItems.length > 0
+          ? await syncLocalQuotesToServer(localItems)
+          : await fetchSharedQuotes();
+      setQuotes(result.quotes);
+      saveQuotes(result.quotes);
+      setQuoteStorageMode(result.backend);
+    } catch {
+      setQuoteStorageMode('local');
+    } finally {
+      setIsSyncingQuotes(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!currentSession) return;
+    void refreshQuotesFromServer(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSession?.userId]);
+
+  const handleReserveQuoteNumber = async (): Promise<string | null> => {
+    try {
+      const res = await reserveSharedQuoteNumber();
+      setQuoteStorageMode(res.backend);
+      return res.number;
+    } catch {
+      setQuoteStorageMode('local');
+      return null;
+    }
+  };
+
+  const handleSaveQuote = async (
+    quote: Quote,
+    isExisting: boolean,
+  ): Promise<{ ok: true; quote: Quote } | { ok: false; error: string }> => {
+    try {
+      const res = await saveSharedQuote(quote, isExisting);
+      setQuotes(res.quotes);
+      saveQuotes(res.quotes);
+      setQuoteStorageMode(res.backend);
+      return { ok: true, quote: res.quote };
+    } catch (err) {
+      if (err instanceof QuoteConflictError) {
+        return { ok: false, error: err.message };
+      }
+      // Graceful offline fallback: enforce uniqueness against known local quotes
+      const duplicate = quotesRef.current.find(
+        (q) =>
+          q.id !== quote.id &&
+          q.number.trim().toLowerCase() === quote.number.trim().toLowerCase(),
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          error: `O número de orçamento #${quote.number} já está em uso neste navegador.`,
+        };
+      }
+      const next = isExisting
+        ? quotesRef.current.map((q) => (q.id === quote.id ? quote : q))
+        : [quote, ...quotesRef.current];
+      setQuotes(next);
+      saveQuotes(next);
+      setQuoteStorageMode('local');
+      return { ok: true, quote };
+    }
+  };
+
+  const handleDeleteQuote = async (quoteId: string): Promise<void> => {
+    try {
+      const res = await deleteSharedQuote(quoteId);
+      setQuotes(res.quotes);
+      saveQuotes(res.quotes);
+      setQuoteStorageMode(res.backend);
+    } catch {
+      const next = quotesRef.current.filter((q) => q.id !== quoteId);
+      setQuotes(next);
+      saveQuotes(next);
+      setQuoteStorageMode('local');
+    }
   };
 
   const handleChangeCustomLogo = (nextLogo: string | null) => {
@@ -795,7 +890,12 @@ export function App() {
             <QuotesSection
               quotes={quotes}
               customLogoDataUrl={customLogoDataUrl}
-              onChangeQuotes={handleChangeQuotes}
+              storageMode={quoteStorageMode}
+              isSyncing={isSyncingQuotes}
+              onRefreshQuotes={() => refreshQuotesFromServer(false)}
+              onReserveNumber={handleReserveQuoteNumber}
+              onSaveQuote={handleSaveQuote}
+              onDeleteQuote={handleDeleteQuote}
               onChangeCustomLogo={handleChangeCustomLogo}
               onActivePrintQuoteChange={setActivePrintQuote}
             />
