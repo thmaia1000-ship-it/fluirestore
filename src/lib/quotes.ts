@@ -179,6 +179,84 @@ export function formatDateBR(isoDate: string): string {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
+export function normalizeWhatsAppPhone(phone: string): string | null {
+  const trimmed = phone.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('+')) {
+    const intlDigits = trimmed.replace(/\D/g, '');
+    return intlDigits.length >= 8 && intlDigits.length <= 15 ? intlDigits : null;
+  }
+
+  const digits = trimmed.replace(/\D/g, '').replace(/^0+/, '');
+  if (digits.length < 8 || digits.length > 15) return null;
+
+  if (digits.length === 10 || digits.length === 11) {
+    return `55${digits}`;
+  }
+
+  return digits;
+}
+
+export function buildQuoteWhatsAppMessage(quote: Quote): string {
+  const totals = calculateQuoteTotals(quote);
+  const clientName = quote.clientName.trim();
+  const lines: string[] = [
+    clientName ? `Olá, *${clientName}*! ✨` : 'Olá! ✨',
+    'Segue o seu orçamento da *FluireStore* (papelaria personalizada feita com carinho):',
+    '',
+    `📄 *Orçamento #${quote.number}*`,
+    `📅 Emissão: ${formatDateBR(quote.createdAt)} | Válido até: ${formatDateBR(quote.validUntil)}`,
+    '',
+    '*Itens:*',
+  ];
+
+  if (quote.items.length === 0) {
+    lines.push('• (Nenhum item informado)');
+  } else {
+    for (const item of quote.items) {
+      const qty = Number.isFinite(item.quantity) ? Math.max(0, item.quantity) : 0;
+      const desc = item.description.trim() || 'Item personalizado';
+      lines.push(`• ${qty}x ${desc} — ${formatCurrencyBRL(calculateItemSubtotal(item))}`);
+    }
+  }
+
+  lines.push('');
+  lines.push(`Subtotal: ${formatCurrencyBRL(totals.subtotal)}`);
+  if (totals.discount > 0) {
+    lines.push(`Desconto: - ${formatCurrencyBRL(totals.discount)}`);
+  }
+  if (totals.shipping > 0) {
+    lines.push(`Frete / Entrega: ${formatCurrencyBRL(totals.shipping)}`);
+  }
+  lines.push(`💰 *Total: ${formatCurrencyBRL(totals.total)}*`);
+
+  const details: string[] = [];
+  if (quote.deliveryTime.trim()) {
+    details.push(`⏱️ *Prazo:* ${quote.deliveryTime.trim()}`);
+  }
+  if (quote.paymentTerms.trim()) {
+    details.push(`💳 *Pagamento:* ${quote.paymentTerms.trim()}`);
+  }
+  if (quote.notes.trim()) {
+    details.push(`📝 *Observações:* ${quote.notes.trim()}`);
+  }
+  if (details.length > 0) {
+    lines.push('', ...details);
+  }
+
+  lines.push('', 'Qualquer dúvida ou ajuste, fico à disposição! 💕');
+  return lines.join('\n');
+}
+
+export function buildQuoteWhatsAppUrl(quote: Quote): string {
+  const phone = normalizeWhatsAppPhone(quote.clientPhone);
+  const encodedText = encodeURIComponent(buildQuoteWhatsAppMessage(quote));
+  return phone
+    ? `https://wa.me/${phone}?text=${encodedText}`
+    : `https://wa.me/?text=${encodedText}`;
+}
+
 export function generateNextQuoteNumber(existingQuotes: readonly Pick<Quote, 'number'>[]): string {
   const year = new Date().getFullYear();
   let maxSeq = 0;

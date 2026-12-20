@@ -428,6 +428,18 @@ export async function generateQuotePdf(
   return doc;
 }
 
+export async function generateQuotePdfFile(
+  quote: Quote,
+  customLogoDataUrl?: string | null,
+): Promise<File> {
+  const doc = await generateQuotePdf(quote, { customLogoDataUrl });
+  const blob = doc.output('blob');
+  const safeNum = quote.number.replace(/[^a-zA-Z0-9_-]/g, '-');
+  return new File([blob], `orcamento-fluirestore-${safeNum}.pdf`, {
+    type: 'application/pdf',
+  });
+}
+
 export async function downloadQuotePdf(
   quote: Quote,
   customLogoDataUrl?: string | null,

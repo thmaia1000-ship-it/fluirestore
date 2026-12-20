@@ -8,6 +8,7 @@ import {
   FilePlus2,
   HardDrive,
   ImageUp,
+  MessageCircle,
   Pencil,
   Plus,
   Printer,
@@ -15,6 +16,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Share2,
   Sparkles,
   Trash2,
   WifiOff,
@@ -22,6 +24,8 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { QuoteStorageMode } from '../lib/quoteApi';
 import {
+  buildQuoteWhatsAppMessage,
+  buildQuoteWhatsAppUrl,
   calculateItemSubtotal,
   calculateQuoteTotals,
   createEmptyQuote,
@@ -29,12 +33,13 @@ import {
   duplicateQuote,
   formatCurrencyBRL,
   formatDateBR,
+  normalizeWhatsAppPhone,
   QUOTE_STATUS_META,
   QUOTE_STATUS_ORDER,
   type Quote,
   type QuoteStatus,
 } from '../lib/quotes';
-import { downloadQuotePdf } from '../lib/quotePdfExport';
+import { downloadQuotePdf, generateQuotePdfFile } from '../lib/quotePdfExport';
 import { QuoteDocument } from './QuoteDocument';
 
 type QuoteView = 'list' | 'edit' | 'preview';
@@ -78,6 +83,8 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [lastWhatsAppLink, setLastWhatsAppLink] = useState<string | null>(null);
+  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
   const activePreviewQuote = useMemo(
@@ -126,13 +133,152 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
       });
   }, [quotes, statusFilter, searchTerm]);
 
-  const showNotice = (text: string) => {
+  const showNotice = (text: string, whatsAppLink: string | null = null) => {
     setFeedback(text);
+    setLastWhatsAppLink(whatsAppLink);
+  };
+
+  const openWhatsAppUrl = (url: string, preopenedPopup?: Window | null) => {
+    if (preopenedPopup && !preopenedPopup.closed) {
+      try {
+        preopenedPopup.opener = null;
+        preopenedPopup.location.href = url;
+      } catch {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+    setLastWhatsAppLink(url);
+  };
+
+  const handleSendQuoteWhatsApp = (quote: Quote) => {
+    const url = buildQuoteWhatsAppUrl(quote);
+    const normalizedPhone = normalizeWhatsAppPhone(quote.clientPhone);
+    openWhatsAppUrl(url);
+
+    const becameSent = quote.status === 'pendente';
+    if (becameSent) {
+      void handleQuickStatusChange(quote.id, 'enviado');
+    }
+
+    const targetLabel = normalizedPhone
+      ? `para ${quote.clientPhone.trim()}`
+      : '(escolha o contato no WhatsApp)';
+    const statusSuffix = becameSent ? ' Status atualizado para Enviado.' : '';
+    showNotice(
+      `WhatsApp aberto com o orçamento #${quote.number} ${targetLabel}.${statusSuffix}`,
+      url,
+    );
+  };
+
+  const handleSaveAndSendWhatsApp = async () => {
+    if (!draft) return;
+    setErrorBanner(null);
+    setIsSaving(true);
+    setIsSendingWhatsApp(true);
+    const popup = window.open('', '_blank');
+    try {
+      const exists = quotes.some((q) => q.id === draft.id);
+      const becameSent = draft.status === 'pendente';
+      const updated: Quote = {
+        ...draft,
+        number: draft.number.trim(),
+        status: becameSent ? 'enviado' : draft.status,
+        updatedAt: new Date().toISOString(),
+      };
+      const res = await onSaveQuote(updated, exists);
+      if (!res.ok) {
+        if (popup && !popup.closed) popup.close();
+        setErrorBanner(res.error);
+        return;
+      }
+      setDraft(res.quote);
+      setPreviewQuoteId(res.quote.id);
+      setView('preview');
+
+      const url = buildQuoteWhatsAppUrl(res.quote);
+      const normalizedPhone = normalizeWhatsAppPhone(res.quote.clientPhone);
+      openWhatsAppUrl(url, popup);
+
+      const targetLabel = normalizedPhone
+        ? `para ${res.quote.clientPhone.trim()}`
+        : '(escolha o contato no WhatsApp)';
+      const statusSuffix = becameSent ? ' Status atualizado para Enviado.' : '';
+      showNotice(
+        `Orçamento #${res.quote.number} salvo e WhatsApp aberto ${targetLabel}.${statusSuffix}`,
+        url,
+      );
+    } finally {
+      setIsSaving(false);
+      setIsSendingWhatsApp(false);
+    }
+  };
+
+  const handleSendWhatsAppWithPdf = async (quote: Quote) => {
+    setErrorBanner(null);
+    setIsSendingWhatsApp(true);
+    const canShareFiles =
+      typeof navigator !== 'undefined' &&
+      typeof navigator.canShare === 'function' &&
+      typeof File !== 'undefined' &&
+      navigator.canShare({
+        files: [new File([], 'orcamento.pdf', { type: 'application/pdf' })],
+      });
+
+    if (canShareFiles) {
+      try {
+        const pdfFile = await generateQuotePdfFile(quote, customLogoDataUrl);
+        await navigator.share({
+          title: `Orçamento #${quote.number} - FluireStore`,
+          text: buildQuoteWhatsAppMessage(quote),
+          files: [pdfFile],
+        });
+
+        const becameSent = quote.status === 'pendente';
+        if (becameSent) {
+          void handleQuickStatusChange(quote.id, 'enviado');
+        }
+        showNotice(
+          `Orçamento #${quote.number} compartilhado com PDF.${becameSent ? ' Status atualizado para Enviado.' : ''}`,
+        );
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+        setErrorBanner('Não foi possível compartilhar o PDF diretamente neste dispositivo.');
+      } finally {
+        setIsSendingWhatsApp(false);
+      }
+      return;
+    }
+
+    const popup = window.open('', '_blank');
+    try {
+      await downloadQuotePdf(quote, customLogoDataUrl);
+      const url = buildQuoteWhatsAppUrl(quote);
+      openWhatsAppUrl(url, popup);
+
+      const becameSent = quote.status === 'pendente';
+      if (becameSent) {
+        void handleQuickStatusChange(quote.id, 'enviado');
+      }
+      showNotice(
+        `PDF do orçamento #${quote.number} baixado e WhatsApp aberto! Basta anexar o arquivo na conversa.${becameSent ? ' Status atualizado para Enviado.' : ''}`,
+        url,
+      );
+    } catch {
+      if (popup && !popup.closed) popup.close();
+      setErrorBanner('Não foi possível gerar o PDF para envio no WhatsApp.');
+    } finally {
+      setIsSendingWhatsApp(false);
+    }
   };
 
   const handleNewQuote = async () => {
     setErrorBanner(null);
     setFeedback(null);
+    setLastWhatsAppLink(null);
     setIsReserving(true);
     try {
       const nextQuote = createEmptyQuote(quotes);
@@ -154,6 +300,7 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
       items: quote.items.map((item) => ({ ...item })),
     });
     setFeedback(null);
+    setLastWhatsAppLink(null);
     setView('edit');
   };
 
@@ -161,6 +308,7 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
     setErrorBanner(null);
     setPreviewQuoteId(quoteId);
     setFeedback(null);
+    setLastWhatsAppLink(null);
     setView('preview');
   };
 
@@ -312,8 +460,31 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
         {logoInput}
 
         {feedback && (
-          <div className="rounded-2xl border border-[#d2e2d8] bg-[#f2f8f4] px-4 py-2.5 text-xs font-medium text-[#3d644f]">
-            {feedback}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#d2e2d8] bg-[#f2f8f4] px-4 py-2.5 text-xs font-medium text-[#3d644f]">
+            <span>{feedback}</span>
+            <div className="flex items-center gap-3">
+              {lastWhatsAppLink && (
+                <a
+                  href={lastWhatsAppLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#bfe4ce] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1f7543] transition hover:bg-[#e8f6ee]"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  Abrir WhatsApp novamente
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setFeedback(null);
+                  setLastWhatsAppLink(null);
+                }}
+                className="text-[11px] underline opacity-80 hover:opacity-100"
+              >
+                Fechar
+              </button>
+            </div>
           </div>
         )}
 
@@ -321,7 +492,10 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setView('list')}
+              onClick={() => {
+                setLastWhatsAppLink(null);
+                setView('list');
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-xs font-semibold text-[#5a4540] transition hover:bg-[#f4ece6]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -379,6 +553,23 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
             >
               <Download className="h-4 w-4" />
               {isExporting ? 'Gerando PDF...' : 'Baixar PDF A4'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSendWhatsAppWithPdf(activePreviewQuote)}
+              disabled={isSendingWhatsApp}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#bfe4ce] bg-[#eef9f2] px-3.5 py-2 text-xs font-semibold text-[#1f7543] transition hover:bg-[#e1f4e8] disabled:opacity-60"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              {isSendingWhatsApp ? 'Preparando...' : 'PDF + WhatsApp'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSendQuoteWhatsApp(activePreviewQuote)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#259b56] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1f8449]"
+            >
+              <MessageCircle className="h-4 w-4" />
+              Enviar no WhatsApp
             </button>
           </div>
         </div>
@@ -504,6 +695,15 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
               {isSaving ? 'Salvando...' : 'Salvar rascunho'}
             </button>
             <button
+              type="button"
+              disabled={isSaving || isSendingWhatsApp}
+              onClick={() => void handleSaveAndSendWhatsApp()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#259b56] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1f8449] disabled:opacity-50"
+            >
+              <MessageCircle className="h-4 w-4" />
+              {isSendingWhatsApp ? 'Abrindo...' : 'Salvar e WhatsApp'}
+            </button>
+            <button
               type="submit"
               disabled={isSaving}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b77] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66] disabled:opacity-50"
@@ -600,6 +800,17 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
                     placeholder="(00) 00000-0000"
                     className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm outline-none focus:border-[#b86b77] focus:bg-white"
                   />
+                  <p
+                    className={`mt-1 text-[10px] ${
+                      normalizeWhatsAppPhone(draft.clientPhone)
+                        ? 'text-[#2b7a4b]'
+                        : 'text-[#8f756d]'
+                    }`}
+                  >
+                    {normalizeWhatsAppPhone(draft.clientPhone)
+                      ? 'Abre direto na conversa do cliente'
+                      : 'Informe DDD + número para abrir direto no WhatsApp do cliente'}
+                  </p>
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-medium text-[#5a4540]">
@@ -852,6 +1063,15 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
                   <Printer className="h-4 w-4" />
                   Salvar e visualizar A4 / PDF
                 </button>
+                <button
+                  type="button"
+                  disabled={isSaving || isSendingWhatsApp}
+                  onClick={() => void handleSaveAndSendWhatsApp()}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#259b56] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1f8449] disabled:opacity-50"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  {isSendingWhatsApp ? 'Abrindo WhatsApp...' : 'Salvar e enviar no WhatsApp'}
+                </button>
               </div>
             </section>
 
@@ -897,15 +1117,31 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
       {logoInput}
 
       {feedback && (
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#d2e2d8] bg-[#f2f8f4] px-4 py-2.5 text-xs font-medium text-[#3d644f]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#d2e2d8] bg-[#f2f8f4] px-4 py-2.5 text-xs font-medium text-[#3d644f]">
           <span>{feedback}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="text-[11px] underline opacity-80 hover:opacity-100"
-          >
-            Fechar
-          </button>
+          <div className="flex items-center gap-3">
+            {lastWhatsAppLink && (
+              <a
+                href={lastWhatsAppLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#bfe4ce] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1f7543] transition hover:bg-[#e8f6ee]"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Abrir WhatsApp novamente
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFeedback(null);
+                setLastWhatsAppLink(null);
+              }}
+              className="text-[11px] underline opacity-80 hover:opacity-100"
+            >
+              Fechar
+            </button>
+          </div>
         </div>
       )}
 
@@ -1141,6 +1377,16 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
                     >
                       <Eye className="h-3.5 w-3.5" />
                       Ver / PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSendQuoteWhatsApp(quote)}
+                      aria-label={`Enviar orçamento ${quote.number} no WhatsApp`}
+                      title="Enviar orçamento por WhatsApp"
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#bfe4ce] bg-[#eef9f2] px-3 py-2 text-xs font-semibold text-[#1f7543] transition hover:bg-[#e1f4e8]"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      WhatsApp
                     </button>
                     <button
                       type="button"
