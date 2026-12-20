@@ -19,3 +19,7 @@
 .font-display {
   font-family: var(--font-display);
 }
+
+.font-handwriting {
+  font-family: 'Caveat', 'Segoe Script', 'Bradley Hand', cursive;
+}

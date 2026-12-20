@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  Camera,
   CheckCircle2,
   ChevronDown,
   Download,
@@ -21,8 +22,11 @@ import { LoginPage } from './components/LoginPage';
 import { PrintSheet } from './components/PrintSheet';
 import { QuoteDocument } from './components/QuoteDocument';
 import { QuotesSection } from './components/QuotesSection';
+import { RetroPhotosSection } from './components/RetroPhotosSection';
+import { RetroPrintSheets } from './components/RetroPrintSheets';
 import { SheetPreview } from './components/SheetPreview';
 import { SlotEditorPanel } from './components/SlotEditorPanel';
+import type { RetroPhotoItem } from './lib/retroFormats';
 import { ApiError, type DatabaseBackend } from './lib/apiClient';
 import {
   clearAuthSession,
@@ -109,8 +113,12 @@ export function App() {
   const [activeTab, setActiveTab] = useState<'producao' | 'orcamentos' | 'admin'>(
     'producao',
   );
-  const [productionSubTab, setProductionSubTab] = useState<'moldes'>('moldes');
+  const [productionSubTab, setProductionSubTab] = useState<'moldes' | 'fotinhas-retro'>(
+    'moldes',
+  );
   const [productionMenuOpen, setProductionMenuOpen] = useState<boolean>(false);
+  const [retroPhotos, setRetroPhotos] = useState<RetroPhotoItem[]>([]);
+  const [retroShowCutGuide, setRetroShowCutGuide] = useState<boolean>(true);
   const [quotes, setQuotes] = useState<Quote[]>(() => loadQuotes());
   const [quoteStorageMode, setQuoteStorageMode] =
     useState<QuoteStorageMode>('local');
@@ -858,7 +866,9 @@ export function App() {
                   size="sm"
                   subtitle={
                     activeTab === 'producao'
-                      ? `PRODUÇÃO · MOLDES A4 (${PAGE_WIDTH_MM} × ${PAGE_HEIGHT_MM} MM · ${SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} × ${SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} MM)`
+                      ? productionSubTab === 'fotinhas-retro'
+                        ? 'PRODUÇÃO · FOTINHAS RETRÔ & CALENDÁRIOS'
+                        : `PRODUÇÃO · MOLDES A4 (${PAGE_WIDTH_MM} × ${PAGE_HEIGHT_MM} MM · ${SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} × ${SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} MM)`
                       : activeTab === 'orcamentos'
                         ? 'ORÇAMENTOS PERSONALIZADOS'
                         : 'PAINEL ADMINISTRATIVO'
@@ -924,6 +934,34 @@ export function App() {
                             <span className="block text-[10px] text-[#8f756d]">
                               Foto-Ímã · {SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} ×{' '}
                               {SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} mm
+                            </span>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setActiveTab('producao');
+                            setProductionSubTab('fotinhas-retro');
+                            setProductionMenuOpen(false);
+                          }}
+                          className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition ${
+                            activeTab === 'producao' &&
+                            productionSubTab === 'fotinhas-retro'
+                              ? 'bg-[#fbf0ee] text-[#a55966]'
+                              : 'text-[#4f3e39] hover:bg-[#faf7f4]'
+                          }`}
+                        >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-[#7e9a8b] ring-1 ring-[#d6e4dc]">
+                            <Camera className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <span className="block text-xs font-semibold">
+                              Fotinhas Retrô
+                            </span>
+                            <span className="block text-[10px] text-[#8f756d]">
+                              Polaroid · Calendários · 9 formatos
                             </span>
                           </div>
                         </button>
@@ -1009,6 +1047,18 @@ export function App() {
                     <LayoutGrid className="h-3.5 w-3.5" />
                     Moldes
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setProductionSubTab('fotinhas-retro')}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                      productionSubTab === 'fotinhas-retro'
+                        ? 'border-[#e8cfc9] bg-[#fbf0ee] text-[#a55966]'
+                        : 'border-[#e6dad0] bg-white text-[#6c554f] hover:bg-[#f5eee8]'
+                    }`}
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    Fotinhas Retrô
+                  </button>
                 </div>
 
                 {productionSubTab === 'moldes' && (
@@ -1077,6 +1127,13 @@ export function App() {
               onDeleteQuote={handleDeleteQuote}
               onChangeCustomLogo={handleChangeCustomLogo}
               onActivePrintQuoteChange={setActivePrintQuote}
+            />
+          ) : productionSubTab === 'fotinhas-retro' ? (
+            <RetroPhotosSection
+              photos={retroPhotos}
+              showCutGuide={retroShowCutGuide}
+              onChangePhotos={setRetroPhotos}
+              onChangeShowCutGuide={setRetroShowCutGuide}
             />
           ) : (
             <>
@@ -1240,9 +1297,16 @@ export function App() {
         </main>
       </div>
 
-      {/* Dedicated clean A4 print sheet (photo magnets OR quote) */}
+      {/* Dedicated clean A4 print sheet (photo magnets OR retro photos OR quote) */}
       {activeTab === 'producao' && productionSubTab === 'moldes' ? (
         <PrintSheet slots={slots} showCutOutline={showCutOutline} />
+      ) : activeTab === 'producao' &&
+        productionSubTab === 'fotinhas-retro' &&
+        retroPhotos.length > 0 ? (
+        <RetroPrintSheets
+          photos={retroPhotos}
+          showCutGuide={retroShowCutGuide}
+        />
       ) : activeTab === 'orcamentos' && activePrintQuote ? (
         <QuoteDocument
           quote={activePrintQuote}

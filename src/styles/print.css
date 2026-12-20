@@ -12,20 +12,32 @@
   body,
   #root {
     width: 210mm;
-    height: 297mm;
     margin: 0 !important;
     padding: 0 !important;
-    overflow: hidden !important;
     background: #ffffff !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  html:not(:has(.print-multipage)),
+  body:not(:has(.print-multipage)),
+  #root:not(:has(.print-multipage)) {
+    height: 297mm;
+    overflow: hidden !important;
+  }
+
+  html:has(.print-multipage),
+  body:has(.print-multipage),
+  #root:has(.print-multipage) {
+    height: auto !important;
+    overflow: visible !important;
   }
 
   .screen-only {
     display: none !important;
   }
 
-  .print-only {
+  .print-only:not(.print-multipage) {
     display: block !important;
     position: fixed;
     top: 0;
@@ -38,5 +50,29 @@
     break-after: avoid;
     page-break-inside: avoid;
     break-inside: avoid;
+  }
+
+  .print-only.print-multipage {
+    display: block !important;
+    position: static;
+    width: 210mm;
+    background: #ffffff !important;
+  }
+
+  .print-a4-page {
+    position: relative;
+    width: 210mm;
+    height: 297mm;
+    overflow: hidden;
+    background: #ffffff !important;
+    page-break-after: always;
+    break-after: page;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .print-a4-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
   }
 }
