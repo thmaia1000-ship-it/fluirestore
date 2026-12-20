@@ -937,29 +937,29 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
             </h2>
             <span
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
-                storageMode === 'upstash'
+                storageMode === 'postgres'
                   ? 'border-[#c9dfd2] bg-[#f1f7f3] text-[#3d6b52]'
-                  : storageMode === 'file'
+                  : storageMode === 'sqlite'
                     ? 'border-[#c8dbe7] bg-[#eef4f8] text-[#3f6b84]'
                     : 'border-[#edd1a4] bg-[#fdf5e8] text-[#9c6621]'
               }`}
               title={
-                storageMode === 'upstash'
-                  ? 'Numeração atômica sincronizada na nuvem entre dispositivos'
-                  : storageMode === 'file'
-                    ? 'Numeração atômica compartilhada pelo servidor local/Render'
-                    : 'Servidor compartilhado indisponível — usando apenas este navegador'
+                storageMode === 'postgres'
+                  ? 'Banco PostgreSQL na nuvem — dados e numeração compartilhados entre dispositivos'
+                  : storageMode === 'sqlite'
+                    ? 'Banco SQLite no servidor — dados e numeração compartilhados na rede'
+                    : 'Servidor indisponível — usando armazenamento local deste navegador'
               }
             >
-              {storageMode === 'upstash' ? (
+              {storageMode === 'postgres' ? (
                 <>
                   <Cloud className="h-3 w-3" />
-                  Sincronizado na nuvem
+                  PostgreSQL
                 </>
-              ) : storageMode === 'file' ? (
+              ) : storageMode === 'sqlite' ? (
                 <>
                   <HardDrive className="h-3 w-3" />
-                  Numeração compartilhada
+                  SQLite
                 </>
               ) : (
                 <>

@@ -23,18 +23,34 @@ import { QuoteDocument } from './components/QuoteDocument';
 import { QuotesSection } from './components/QuotesSection';
 import { SheetPreview } from './components/SheetPreview';
 import { SlotEditorPanel } from './components/SlotEditorPanel';
+import { ApiError, type DatabaseBackend } from './lib/apiClient';
 import {
   clearAuthSession,
   createSessionFromUser,
+  createUserAccount,
+  createUserOnServer,
+  deleteResetRequestOnServer,
+  deleteUserAccount,
+  deleteUserOnServer,
+  fetchLogoFromServer,
+  fetchResetRequestsFromServer,
+  fetchUsersFromServer,
   loadAuthSession,
   loadResetRequests,
   loadUsers,
   saveAuthSession,
+  saveLogoOnServer,
   saveResetRequests,
   saveUsers,
+  updateResetRequestStatusOnServer,
+  updateUserAccount,
+  updateUserOnServer,
   type AuthSession,
+  type CreateUserInput,
   type PasswordResetRequest,
+  type UpdateUserPatch,
   type UserAccount,
+  type UserMutationResult,
 } from './lib/auth';
 import {
   deleteSharedQuote,
@@ -484,8 +500,9 @@ export function App() {
     }
   };
 
-  const handleLoginSuccess = (session: AuthSession) => {
+  const handleLoginSuccess = (session: AuthSession, backend: DatabaseBackend) => {
     setCurrentSession(session);
+    setQuoteStorageMode(backend);
     setActiveTab('producao');
     setProductionSubTab('moldes');
     setProductionMenuOpen(false);
@@ -500,9 +517,7 @@ export function App() {
     setProductionMenuOpen(false);
   };
 
-  const handleChangeUsers = (nextUsers: UserAccount[], updatedUser?: UserAccount) => {
-    setUsers(nextUsers);
-    saveUsers(nextUsers);
+  const applyUpdatedSelfSession = (updatedUser?: UserAccount) => {
     if (updatedUser && currentSession && updatedUser.id === currentSession.userId) {
       if (!updatedUser.active) {
         handleLogout();
@@ -518,9 +533,114 @@ export function App() {
     }
   };
 
-  const handleChangeResetRequests = (nextRequests: PasswordResetRequest[]) => {
-    setResetRequests(nextRequests);
-    saveResetRequests(nextRequests);
+  const handleCreateUser = async (
+    input: CreateUserInput,
+  ): Promise<UserMutationResult> => {
+    try {
+      const res = await createUserOnServer(input);
+      setUsers(res.users);
+      saveUsers(res.users);
+      setQuoteStorageMode(res.backend);
+      return { ok: true, users: res.users, user: res.user };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) {
+          handleLogout();
+        }
+        return { ok: false, error: err.message };
+      }
+      const localRes = createUserAccount(users, input);
+      if (localRes.ok) {
+        setUsers(localRes.users);
+        saveUsers(localRes.users);
+        setQuoteStorageMode('local');
+      }
+      return localRes;
+    }
+  };
+
+  const handleUpdateUser = async (
+    id: string,
+    patch: UpdateUserPatch,
+  ): Promise<UserMutationResult> => {
+    try {
+      const res = await updateUserOnServer(id, patch);
+      setUsers(res.users);
+      saveUsers(res.users);
+      setQuoteStorageMode(res.backend);
+      applyUpdatedSelfSession(res.user);
+      return { ok: true, users: res.users, user: res.user };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) {
+          handleLogout();
+        }
+        return { ok: false, error: err.message };
+      }
+      const localRes = updateUserAccount(users, id, patch);
+      if (localRes.ok) {
+        setUsers(localRes.users);
+        saveUsers(localRes.users);
+        setQuoteStorageMode('local');
+        applyUpdatedSelfSession(localRes.user);
+      }
+      return localRes;
+    }
+  };
+
+  const handleDeleteUser = async (id: string): Promise<UserMutationResult> => {
+    try {
+      const res = await deleteUserOnServer(id);
+      setUsers(res.users);
+      saveUsers(res.users);
+      setQuoteStorageMode(res.backend);
+      return { ok: true, users: res.users };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) {
+          handleLogout();
+        }
+        return { ok: false, error: err.message };
+      }
+      const localRes = deleteUserAccount(users, id, currentSession?.userId);
+      if (localRes.ok) {
+        setUsers(localRes.users);
+        saveUsers(localRes.users);
+        setQuoteStorageMode('local');
+      }
+      return localRes;
+    }
+  };
+
+  const handleUpdateResetStatus = async (
+    id: string,
+    status: 'pendente' | 'atendida',
+  ): Promise<void> => {
+    try {
+      const res = await updateResetRequestStatusOnServer(id, status);
+      setResetRequests(res.requests);
+      saveResetRequests(res.requests);
+      setQuoteStorageMode(res.backend);
+    } catch {
+      const next = resetRequests.map((req) =>
+        req.id === id ? { ...req, status } : req,
+      );
+      setResetRequests(next);
+      saveResetRequests(next);
+    }
+  };
+
+  const handleDeleteResetRequest = async (id: string): Promise<void> => {
+    try {
+      const res = await deleteResetRequestOnServer(id);
+      setResetRequests(res.requests);
+      saveResetRequests(res.requests);
+      setQuoteStorageMode(res.backend);
+    } catch {
+      const next = resetRequests.filter((req) => req.id !== id);
+      setResetRequests(next);
+      saveResetRequests(next);
+    }
   };
 
   const handleCreateResetRequest = (request: PasswordResetRequest) => {
@@ -545,25 +665,67 @@ export function App() {
       setQuotes(result.quotes);
       saveQuotes(result.quotes);
       setQuoteStorageMode(result.backend);
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleLogout();
+        return;
+      }
       setQuoteStorageMode('local');
     } finally {
       setIsSyncingQuotes(false);
     }
   };
 
+  // Load public custom logo on startup
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetchLogoFromServer();
+        setCustomLogoDataUrl(res.logoDataUrl);
+        saveCustomLogo(res.logoDataUrl);
+      } catch {
+        // Keep local logo fallback
+      }
+    })();
+  }, []);
+
+  // Load authenticated data (quotes, admin users & reset requests) from database
   useEffect(() => {
     if (!currentSession) return;
     void refreshQuotesFromServer(true);
+
+    if (currentSession.role === 'admin') {
+      void (async () => {
+        try {
+          const [usersRes, resetsRes] = await Promise.all([
+            fetchUsersFromServer(),
+            fetchResetRequestsFromServer(),
+          ]);
+          setUsers(usersRes.users);
+          saveUsers(usersRes.users);
+          setResetRequests(resetsRes.requests);
+          saveResetRequests(resetsRes.requests);
+          setQuoteStorageMode(usersRes.backend);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            handleLogout();
+          }
+        }
+      })();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSession?.userId]);
+  }, [currentSession?.userId, currentSession?.role]);
 
   const handleReserveQuoteNumber = async (): Promise<string | null> => {
     try {
       const res = await reserveSharedQuoteNumber();
       setQuoteStorageMode(res.backend);
       return res.number;
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleLogout();
+        return null;
+      }
       setQuoteStorageMode('local');
       return null;
     }
@@ -581,6 +743,12 @@ export function App() {
       return { ok: true, quote: res.quote };
     } catch (err) {
       if (err instanceof QuoteConflictError) {
+        return { ok: false, error: err.message };
+      }
+      if (err instanceof ApiError) {
+        if (err.status === 401) {
+          handleLogout();
+        }
         return { ok: false, error: err.message };
       }
       // Graceful offline fallback: enforce uniqueness against known local quotes
@@ -611,7 +779,11 @@ export function App() {
       setQuotes(res.quotes);
       saveQuotes(res.quotes);
       setQuoteStorageMode(res.backend);
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleLogout();
+        return;
+      }
       const next = quotesRef.current.filter((q) => q.id !== quoteId);
       setQuotes(next);
       saveQuotes(next);
@@ -622,6 +794,9 @@ export function App() {
   const handleChangeCustomLogo = (nextLogo: string | null) => {
     setCustomLogoDataUrl(nextLogo);
     saveCustomLogo(nextLogo);
+    void saveLogoOnServer(nextLogo).catch(() => {
+      // Keep local update even if offline
+    });
   };
 
   const pendingQuotesCount = quotes.filter((q) => q.status === 'pendente').length;
@@ -883,8 +1058,12 @@ export function App() {
               users={users}
               currentSession={currentSession}
               resetRequests={resetRequests}
-              onChangeUsers={handleChangeUsers}
-              onChangeResetRequests={handleChangeResetRequests}
+              storageMode={quoteStorageMode}
+              onCreateUser={handleCreateUser}
+              onUpdateUser={handleUpdateUser}
+              onDeleteUser={handleDeleteUser}
+              onUpdateResetStatus={handleUpdateResetStatus}
+              onDeleteResetRequest={handleDeleteResetRequest}
             />
           ) : activeTab === 'orcamentos' ? (
             <QuotesSection

@@ -1,17 +1,31 @@
-# FluireStore | Moldes para Foto-Ímã & Orçamentos
+# FluireStore | Moldes para Foto-Ímã, Orçamentos & Administração
 
-Aplicação web para montar folhas A4 de produção da FluireStore com 12 moldes de foto-ímã (`60,1 × 60,1 mm`) em grade `3 × 4` centralizada, edição individual de enquadramento, guia de `5 × 5 cm`, painel administrativo de acessos e menu de **Orçamentos** com numeração única compartilhada (`YYYY-NNN`) entre múltiplos dispositivos, impressão A4 personalizada e exportação PDF.
+Aplicação web completa para produção da FluireStore com moldes A4 de foto-ímã (`60,1 × 60,1 mm`), menu **Produção**, **Orçamentos** personalizados com numeração sequencial única (`YYYY-NNN`), **Painel Administrativo** de acessos, recuperação de senha e **banco de dados relacional** (PostgreSQL na nuvem + SQLite automático no local).
 
-## Rodar localmente (com numeração compartilhada na rede)
+## Banco de dados
 
-Terminal 1 — servidor de armazenamento e numeração de orçamentos (`:3001`):
+O servidor (`server/db.mjs`) cria automaticamente todas as tabelas na inicialização e escolhe o banco automaticamente:
+
+- **PostgreSQL** (`DATABASE_URL` definido): ideal para produção no **Render** usando um banco gratuito do [Neon](https://neon.tech/) ou [Supabase](https://supabase.com/).
+- **SQLite** (padrão local quando `DATABASE_URL` não está definido): salva em `./data/fluirestore.db` (zero configuração).
+
+Tabelas criadas automaticamente:
+- `users`: acessos do Painel Administrativo (senhas protegidas com hash `scrypt` + salt; usuário padrão inicial `fluire` / `240424`).
+- `quote_counters`: contador atômico por ano (`YYYY-NNN`, sem repetição entre dispositivos e sem reuso após exclusão).
+- `quotes`: orçamentos completos sincronizados entre dispositivos.
+- `password_reset_requests`: solicitações de “Esqueci a senha” (`br3tech.am@gmail.com`).
+- `app_settings`: logo personalizado da FluireStore e chave de sessão.
+
+## Rodar localmente
+
+Terminal 1 — servidor API + banco SQLite (`:3001`):
 
 ```bash
 npm run dev:api
 # ou com Bun: bun server/index.mjs
 ```
 
-Terminal 2 — interface web Vite (`:5173`, com proxy automático `/api` -> `:3001`):
+Terminal 2 — interface Vite (`:5173`, proxy `/api` -> `:3001`):
 
 ```bash
 npm install
@@ -19,7 +33,7 @@ npm run dev
 # ou com Bun: bun --bun run dev
 ```
 
-Todos os dispositivos na mesma rede Wi-Fi/LAN acessando o endereço `Network:` do Vite compartilham o mesmo contador atômico de orçamentos (`./data/fluirestore-quotes.json`), garantindo que os números (`2026-001`, `2026-002`, ...) nunca se repitam.
+Todos os dispositivos na mesma rede Wi-Fi/LAN compartilham o mesmo banco de dados (`./data/fluirestore.db`).
 
 ## Testes e build de produção
 
@@ -29,19 +43,10 @@ npm run build
 # ou: bun --bun run build
 ```
 
-## Publicar no Render
+## Publicar no Render com PostgreSQL gratuito
 
-O repositório inclui o arquivo [`render.yaml`](./render.yaml) configurado como **Web Service Node** servindo tanto a interface (`dist/`) quanto a API de armazenamento compartilhado (`/api/quotes`):
-
-1. No painel do [Render](https://dashboard.render.com/), clique em **New +** -> **Blueprint** (ou **Web Service**).
-2. Conecte o repositório `thmaia1000-ship-it/fluirestore` (branch `main`).
-3. O Render executará `npm install && npm run build` e iniciará com `npm start` (`node server/index.mjs`).
-
-### Persistência permanente gratuita (opcional, recomendado no Render Free)
-
-No plano gratuito do Render, o disco local pode ser reiniciado em deploys/hibernações. Para manter os orçamentos e o contador `YYYY-NNN` salvos definitivamente na nuvem (zero custo inicial), basta criar um banco **Redis gratuito** no [Upstash](https://upstash.com/) e adicionar no painel **Environment** do Render:
-
-- `UPSTASH_REDIS_REST_URL`
-- `UPSTASH_REDIS_REST_TOKEN`
-
-O servidor detecta automaticamente essas variáveis e passa a usar `INCR` atômico no Redis REST (`UpstashQuoteStore`). Sem elas, usa automaticamente o arquivo local atômico `./data/fluirestore-quotes.json` (`FileQuoteStore`).
+1. Crie um banco **PostgreSQL gratuito** no [Neon](https://neon.tech/) ou [Supabase](https://supabase.com/) (ou Render PostgreSQL) e copie a string de conexão (`DATABASE_URL`).
+2. No [Render](https://dashboard.render.com/), clique em **New +** -> **Blueprint** (ou **Web Service**) e conecte `thmaia1000-ship-it/fluirestore` (branch `main`).
+3. Em **Environment** do serviço no Render, adicione:
+   - `DATABASE_URL` = sua string de conexão PostgreSQL.
+4. O Render fará o build (`npm install && npm run build`) e iniciará com `npm start` (`node server/index.mjs`), criando todas as tabelas e o administrador padrão `fluire` / `240424` automaticamente.

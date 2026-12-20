@@ -11,13 +11,16 @@ import {
 } from 'lucide-react';
 import React, { useState } from 'react';
 import defaultFluireLogo from '../assets/fluire-logo.png';
+import { ApiError, saveAuthToken, type DatabaseBackend } from '../lib/apiClient';
 import {
   authenticateUser,
   buildPasswordRecoveryMailto,
   createResetRequest,
   createSessionFromUser,
+  loginWithServer,
   PASSWORD_RECOVERY_EMAIL,
   saveAuthSession,
+  submitResetRequestOnServer,
   type AuthSession,
   type PasswordResetRequest,
   type RecoveryMailData,
@@ -26,7 +29,7 @@ import {
 
 export interface LoginPageProps {
   users: readonly UserAccount[];
-  onLoginSuccess: (session: AuthSession) => void;
+  onLoginSuccess: (session: AuthSession, backend: DatabaseBackend) => void;
   onCreateResetRequest: (request: PasswordResetRequest) => void;
 }
 
@@ -39,6 +42,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Forgot password state
@@ -49,21 +53,42 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [mailData, setMailData] = useState<RecoveryMailData | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const handleSubmitLogin = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmitLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const result = authenticateUser(username, password, users);
-    if (!result.ok || !result.user) {
-      setError(
-        result.error ??
-          'Usuário ou senha inválidos. Verifique os dados e tente novamente.',
-      );
+    if (!username.trim() || !password) {
+      setError('Informe o usuário e a senha.');
       return;
     }
 
     setError(null);
-    const session = createSessionFromUser(result.user);
-    saveAuthSession(session);
-    onLoginSuccess(session);
+    setIsSubmitting(true);
+    try {
+      const response = await loginWithServer(username, password);
+      saveAuthToken(response.token);
+      saveAuthSession(response.session);
+      onLoginSuccess(response.session, response.backend);
+    } catch (err) {
+      // Never fallback on explicit server auth rejection (401/403/400)
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        setError(err.message);
+        return;
+      }
+      // Graceful offline fallback only if backend is unreachable
+      const localResult = authenticateUser(username, password, users);
+      if (!localResult.ok || !localResult.user) {
+        setError(
+          localResult.error ??
+            'Usuário ou senha inválidos. Verifique os dados e tente novamente.',
+        );
+        return;
+      }
+      const session = createSessionFromUser(localResult.user);
+      saveAuthToken(null);
+      saveAuthSession(session);
+      onLoginSuccess(session, 'local');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleOpenForgot = () => {
@@ -73,7 +98,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setMode('forgot');
   };
 
-  const handleSubmitRecovery = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmitRecovery = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!recUsername.trim()) {
       setRecError('Informe o usuário que precisa recuperar a senha.');
@@ -81,27 +106,42 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }
 
     setRecError(null);
-    const request = createResetRequest({
-      username: recUsername,
-      contact: recContact,
-      note: recNote,
-    });
-    onCreateResetRequest(request);
-
-    const generated = buildPasswordRecoveryMailto({
-      username: request.username,
-      contact: request.contact,
-      note: request.note,
-      requestedAt: request.createdAt,
-    });
-    setMailData(generated);
-    setCopied(false);
-    setMode('sent');
-
+    setIsSubmitting(true);
     try {
-      window.location.href = generated.mailtoUrl;
-    } catch {
-      // Fallback buttons are shown in the confirmation view
+      let savedRequest: PasswordResetRequest;
+      try {
+        const res = await submitResetRequestOnServer({
+          username: recUsername,
+          contact: recContact,
+          note: recNote,
+        });
+        savedRequest = res.request;
+      } catch {
+        savedRequest = createResetRequest({
+          username: recUsername,
+          contact: recContact,
+          note: recNote,
+        });
+      }
+      onCreateResetRequest(savedRequest);
+
+      const generated = buildPasswordRecoveryMailto({
+        username: savedRequest.username,
+        contact: savedRequest.contact,
+        note: savedRequest.note,
+        requestedAt: savedRequest.createdAt,
+      });
+      setMailData(generated);
+      setCopied(false);
+      setMode('sent');
+
+      try {
+        window.location.href = generated.mailtoUrl;
+      } catch {
+        // Fallback buttons are shown in the confirmation view
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -136,7 +176,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         </div>
 
         {mode === 'login' && (
-          <form onSubmit={handleSubmitLogin} className="mt-7 space-y-4" noValidate>
+          <form
+            onSubmit={(e) => void handleSubmitLogin(e)}
+            className="mt-7 space-y-4"
+            noValidate
+          >
             {error && (
               <div
                 role="alert"
@@ -222,15 +266,20 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
             <button
               type="submit"
-              className="mt-2 inline-flex w-full items-center justify-center rounded-xl bg-[#b86b77] px-4 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#a35a66] focus:outline-none focus:ring-2 focus:ring-[#b86b77]/40"
+              disabled={isSubmitting}
+              className="mt-2 inline-flex w-full items-center justify-center rounded-xl bg-[#b86b77] px-4 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#a35a66] focus:outline-none focus:ring-2 focus:ring-[#b86b77]/40 disabled:opacity-60"
             >
-              Entrar
+              {isSubmitting ? 'Entrando...' : 'Entrar'}
             </button>
           </form>
         )}
 
         {mode === 'forgot' && (
-          <form onSubmit={handleSubmitRecovery} className="mt-7 space-y-4" noValidate>
+          <form
+            onSubmit={(e) => void handleSubmitRecovery(e)}
+            className="mt-7 space-y-4"
+            noValidate
+          >
             <div className="rounded-2xl border border-[#efe4dc] bg-[#fcf8f5] p-3 text-xs leading-relaxed text-[#6c554f]">
               Preencha os dados abaixo. A solicitação será registrada e preparada para
               envio ao e-mail{' '}

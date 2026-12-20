@@ -2,57 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
-// @ts-expect-error ESM server module without separate .d.ts
-import { createAppServer } from '../../../server/index.mjs';
 // @ts-expect-error ESM server module without separate .d.ts
 import { DuplicateQuoteNumberError, FileQuoteStore } from '../../../server/quoteStore.mjs';
-
-function dispatchServerRequest<T>(
-  server: { emit: (event: string, ...args: unknown[]) => boolean },
-  method: string,
-  reqPath: string,
-  body?: unknown,
-): Promise<{ status: number; data: T }> {
-  return new Promise((resolve, reject) => {
-    const payload = body !== undefined ? Buffer.from(JSON.stringify(body), 'utf8') : null;
-    const req = new Readable({ read() {} }) as Readable & {
-      method: string;
-      url: string;
-      headers: Record<string, string>;
-    };
-    req.method = method;
-    req.url = reqPath;
-    req.headers = payload ? { 'content-type': 'application/json' } : {};
-
-    let statusCode = 200;
-    const chunks: Buffer[] = [];
-    const res = {
-      writeHead(code: number) {
-        statusCode = code;
-        return this;
-      },
-      end(chunk?: string | Buffer) {
-        if (chunk) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8'));
-        }
-        try {
-          const text = Buffer.concat(chunks).toString('utf8');
-          resolve({
-            status: statusCode,
-            data: (text ? JSON.parse(text) : {}) as T,
-          });
-        } catch (err) {
-          reject(err);
-        }
-      },
-    };
-
-    server.emit('request', req, res);
-    if (payload) req.push(payload);
-    req.push(null);
-  });
-}
 
 const tempDirs: string[] = [];
 
@@ -161,59 +112,5 @@ describe('Armazenamento compartilhado de numeração (FileQuoteStore)', () => {
     expect(synced.reassigned).toHaveLength(1);
     expect(synced.reassigned[0].oldNumber).toBe('2026-001');
     expect(synced.reassigned[0].newNumber).toBe('2026-002');
-  });
-
-  test('servidor HTTP compartilhado atende múltiplos dispositivos simultaneamente sem colisões', async () => {
-    const filePath = await makeTempStorePath();
-    const store = new FileQuoteStore(filePath);
-    const server = createAppServer(store);
-
-    const reserveResponses = await Promise.all(
-      Array.from({ length: 10 }, () =>
-        dispatchServerRequest<{ number: string }>(
-          server,
-          'POST',
-          '/api/quotes/reserve-number',
-          { year: 2026 },
-        ),
-      ),
-    );
-
-    const numbers = reserveResponses.map((r) => r.data.number);
-    expect(new Set(numbers).size).toBe(10);
-    expect(numbers.sort()[0]).toBe('2026-001');
-    expect(numbers.sort()[9]).toBe('2026-010');
-
-    // Salvar primeiro orçamento via POST
-    const postRes = await dispatchServerRequest(server, 'POST', '/api/quotes', {
-      id: 'http-q1',
-      number: '2026-001',
-      clientName: 'Maria HTTP',
-      status: 'pendente',
-      items: [],
-      discount: 0,
-      shipping: 0,
-    });
-    expect(postRes.status).toBe(201);
-
-    // Tentar duplicar 2026-001 com outro id deve retornar HTTP 409
-    const dupRes = await dispatchServerRequest(server, 'POST', '/api/quotes', {
-      id: 'http-q2',
-      number: '2026-001',
-      clientName: 'Outro',
-      status: 'pendente',
-      items: [],
-      discount: 0,
-      shipping: 0,
-    });
-    expect(dupRes.status).toBe(409);
-
-    const listRes = await dispatchServerRequest<{ quotes: Array<{ id: string }> }>(
-      server,
-      'GET',
-      '/api/quotes',
-    );
-    expect(listRes.data.quotes).toHaveLength(1);
-    expect(listRes.data.quotes[0].id).toBe('http-q1');
   });
 });

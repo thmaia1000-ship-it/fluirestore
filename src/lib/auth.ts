@@ -1,3 +1,5 @@
+import { apiRequest, saveAuthToken, type DatabaseBackend } from './apiClient';
+
 export const DEFAULT_ADMIN_USERNAME = 'fluire';
 export const DEFAULT_ADMIN_PASSWORD = '240424';
 export const PASSWORD_RECOVERY_EMAIL = 'br3tech.am@gmail.com';
@@ -12,7 +14,7 @@ export interface UserAccount {
   id: string;
   name: string;
   username: string;
-  password: string;
+  password?: string;
   email: string;
   role: UserRole;
   active: boolean;
@@ -213,6 +215,129 @@ export function clearAuthSession(): void {
   } catch {
     // Ignore storage unavailability
   }
+  saveAuthToken(null);
+}
+
+// ==================== REMOTE DATABASE API ====================
+
+export interface LoginApiResponse {
+  session: AuthSession;
+  token: string;
+  backend: Exclude<DatabaseBackend, 'local'>;
+}
+
+export async function loginWithServer(
+  username: string,
+  password: string,
+): Promise<LoginApiResponse> {
+  return apiRequest<LoginApiResponse>('/api/auth/login', {
+    method: 'POST',
+    auth: false,
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function fetchUsersFromServer(): Promise<{
+  users: UserAccount[];
+  backend: Exclude<DatabaseBackend, 'local'>;
+}> {
+  return apiRequest('/api/users', { method: 'GET' });
+}
+
+export async function createUserOnServer(input: CreateUserInput): Promise<{
+  user: UserAccount;
+  users: UserAccount[];
+  backend: Exclude<DatabaseBackend, 'local'>;
+}> {
+  return apiRequest('/api/users', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateUserOnServer(
+  id: string,
+  patch: UpdateUserPatch,
+): Promise<{
+  user: UserAccount;
+  users: UserAccount[];
+  backend: Exclude<DatabaseBackend, 'local'>;
+}> {
+  return apiRequest(`/api/users/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteUserOnServer(id: string): Promise<{
+  deleted: boolean;
+  users: UserAccount[];
+  backend: Exclude<DatabaseBackend, 'local'>;
+}> {
+  return apiRequest(`/api/users/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function submitResetRequestOnServer(input: {
+  username: string;
+  contact?: string;
+  note?: string;
+}): Promise<{
+  request: PasswordResetRequest;
+  backend: Exclude<DatabaseBackend, 'local'>;
+}> {
+  return apiRequest('/api/auth/reset-requests', {
+    method: 'POST',
+    auth: false,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function fetchResetRequestsFromServer(): Promise<{
+  requests: PasswordResetRequest[];
+  backend: Exclude<DatabaseBackend, 'local'>;
+}> {
+  return apiRequest('/api/auth/reset-requests', { method: 'GET' });
+}
+
+export async function updateResetRequestStatusOnServer(
+  id: string,
+  status: 'pendente' | 'atendida',
+): Promise<{
+  requests: PasswordResetRequest[];
+  backend: Exclude<DatabaseBackend, 'local'>;
+}> {
+  return apiRequest(`/api/auth/reset-requests/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ status }),
+  });
+}
+
+export async function deleteResetRequestOnServer(id: string): Promise<{
+  requests: PasswordResetRequest[];
+  backend: Exclude<DatabaseBackend, 'local'>;
+}> {
+  return apiRequest(`/api/auth/reset-requests/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchLogoFromServer(): Promise<{
+  logoDataUrl: string | null;
+  backend: Exclude<DatabaseBackend, 'local'>;
+}> {
+  return apiRequest('/api/settings/logo', { method: 'GET', auth: false });
+}
+
+export async function saveLogoOnServer(logoDataUrl: string | null): Promise<{
+  logoDataUrl: string | null;
+  backend: Exclude<DatabaseBackend, 'local'>;
+}> {
+  return apiRequest('/api/settings/logo', {
+    method: 'PUT',
+    body: JSON.stringify({ logoDataUrl }),
+  });
 }
 
 export interface CreateUserInput {
@@ -288,7 +413,7 @@ export function updateUserAccount(
   const nextPassword =
     patch.password !== undefined && patch.password.length > 0
       ? patch.password
-      : target.password;
+      : (target.password ?? '');
   const nextEmail = patch.email !== undefined ? patch.email.trim() : target.email;
   const nextRole = patch.role ?? target.role;
   const nextActive = patch.active ?? target.active;

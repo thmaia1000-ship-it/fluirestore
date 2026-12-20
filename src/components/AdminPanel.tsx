@@ -1,8 +1,10 @@
 import {
   AlertCircle,
   CheckCircle2,
+  Cloud,
   Eye,
   EyeOff,
+  HardDrive,
   KeyRound,
   Mail,
   Pencil,
@@ -11,19 +13,21 @@ import {
   Trash2,
   UserPlus,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import type { DatabaseBackend } from '../lib/apiClient';
 import {
   buildPasswordRecoveryMailto,
-  createUserAccount,
-  deleteUserAccount,
   normalizeUsername,
   PASSWORD_RECOVERY_EMAIL,
-  updateUserAccount,
   type AuthSession,
+  type CreateUserInput,
   type PasswordResetRequest,
+  type UpdateUserPatch,
   type UserAccount,
+  type UserMutationResult,
   type UserRole,
 } from '../lib/auth';
 
@@ -31,8 +35,12 @@ export interface AdminPanelProps {
   users: UserAccount[];
   currentSession: AuthSession;
   resetRequests: PasswordResetRequest[];
-  onChangeUsers: (nextUsers: UserAccount[], updatedUser?: UserAccount) => void;
-  onChangeResetRequests: (nextRequests: PasswordResetRequest[]) => void;
+  storageMode: DatabaseBackend;
+  onCreateUser: (input: CreateUserInput) => Promise<UserMutationResult>;
+  onUpdateUser: (id: string, patch: UpdateUserPatch) => Promise<UserMutationResult>;
+  onDeleteUser: (id: string) => Promise<UserMutationResult>;
+  onUpdateResetStatus: (id: string, status: 'pendente' | 'atendida') => Promise<void>;
+  onDeleteResetRequest: (id: string) => Promise<void>;
 }
 
 interface FormState {
@@ -59,12 +67,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   users,
   currentSession,
   resetRequests,
-  onChangeUsers,
-  onChangeResetRequests,
+  storageMode,
+  onCreateUser,
+  onUpdateUser,
+  onDeleteUser,
+  onUpdateResetStatus,
+  onDeleteResetRequest,
 }) => {
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [showPassword, setShowPassword] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'success' | 'warning'; text: string } | null>(
     null,
@@ -105,58 +118,59 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setFormError(null);
   };
 
-  const handleSave = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFormError(null);
-
-    if (form.editingId) {
-      const result = updateUserAccount(users, form.editingId, {
-        name: form.name,
-        username: form.username,
-        password: form.password.length > 0 ? form.password : undefined,
-        email: form.email,
-        role: form.role,
-        active: form.active,
-      });
-      if (!result.ok) {
-        setFormError(result.error);
-        return;
+    setIsSaving(true);
+    try {
+      if (form.editingId) {
+        const result = await onUpdateUser(form.editingId, {
+          name: form.name,
+          username: form.username,
+          password: form.password.length > 0 ? form.password : undefined,
+          email: form.email,
+          role: form.role,
+          active: form.active,
+        });
+        if (!result.ok) {
+          setFormError(result.error);
+          return;
+        }
+        setNotice({
+          type: 'success',
+          text: `Acesso "${result.user?.username}" atualizado com sucesso.`,
+        });
+        closeForm();
+      } else {
+        const result = await onCreateUser({
+          name: form.name,
+          username: form.username,
+          password: form.password,
+          email: form.email,
+          role: form.role,
+          active: form.active,
+        });
+        if (!result.ok) {
+          setFormError(result.error);
+          return;
+        }
+        setNotice({
+          type: 'success',
+          text: `Novo acesso "${result.user?.username}" criado com sucesso.`,
+        });
+        closeForm();
       }
-      onChangeUsers(result.users, result.user);
-      setNotice({
-        type: 'success',
-        text: `Acesso "${result.user?.username}" atualizado com sucesso.`,
-      });
-      closeForm();
-    } else {
-      const result = createUserAccount(users, {
-        name: form.name,
-        username: form.username,
-        password: form.password,
-        email: form.email,
-        role: form.role,
-        active: form.active,
-      });
-      if (!result.ok) {
-        setFormError(result.error);
-        return;
-      }
-      onChangeUsers(result.users, result.user);
-      setNotice({
-        type: 'success',
-        text: `Novo acesso "${result.user?.username}" criado com sucesso.`,
-      });
-      closeForm();
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const handleToggleActive = (user: UserAccount) => {
-    const result = updateUserAccount(users, user.id, { active: !user.active });
+  const handleToggleActive = async (user: UserAccount) => {
+    const result = await onUpdateUser(user.id, { active: !user.active });
     if (!result.ok) {
       setNotice({ type: 'warning', text: result.error });
       return;
     }
-    onChangeUsers(result.users, result.user);
     setNotice({
       type: 'success',
       text: `Acesso "${user.username}" ${
@@ -165,18 +179,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     });
   };
 
-  const handleDeleteUser = (user: UserAccount) => {
+  const handleDeleteUser = async (user: UserAccount) => {
     const confirmed = window.confirm(
       `Deseja excluir o acesso "${user.username}" (${user.name})?`,
     );
     if (!confirmed) return;
 
-    const result = deleteUserAccount(users, user.id, currentSession.userId);
+    const result = await onDeleteUser(user.id);
     if (!result.ok) {
       setNotice({ type: 'warning', text: result.error });
       return;
     }
-    onChangeUsers(result.users);
     if (form.editingId === user.id) {
       closeForm();
     }
@@ -186,15 +199,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     });
   };
 
-  const handleMarkRequestDone = (id: string) => {
-    const next = resetRequests.map((req) =>
-      req.id === id ? { ...req, status: 'atendida' as const } : req,
-    );
-    onChangeResetRequests(next);
+  const handleMarkRequestDone = async (id: string) => {
+    await onUpdateResetStatus(id, 'atendida');
   };
 
-  const handleDeleteRequest = (id: string) => {
-    onChangeResetRequests(resetRequests.filter((req) => req.id !== id));
+  const handleDeleteRequest = async (id: string) => {
+    await onDeleteResetRequest(id);
   };
 
   const handleEditFromRequest = (req: PasswordResetRequest) => {
@@ -243,12 +253,40 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* Header & stats */}
       <div className="flex flex-col gap-4 rounded-2xl border border-[#ebe0d7] bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="font-display flex items-center gap-2 text-2xl font-bold text-[#3a2e2b]">
-            <ShieldCheck className="h-5 w-5 text-[#b86b77]" />
-            Painel Administrativo
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-display flex items-center gap-2 text-2xl font-bold text-[#3a2e2b]">
+              <ShieldCheck className="h-5 w-5 text-[#b86b77]" />
+              Painel Administrativo
+            </h2>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                storageMode === 'postgres'
+                  ? 'border-[#c9dfd2] bg-[#f1f7f3] text-[#3d6b52]'
+                  : storageMode === 'sqlite'
+                    ? 'border-[#c8dbe7] bg-[#eef4f8] text-[#3f6b84]'
+                    : 'border-[#edd1a4] bg-[#fdf5e8] text-[#9c6621]'
+              }`}
+            >
+              {storageMode === 'postgres' ? (
+                <>
+                  <Cloud className="h-3 w-3" />
+                  PostgreSQL
+                </>
+              ) : storageMode === 'sqlite' ? (
+                <>
+                  <HardDrive className="h-3 w-3" />
+                  SQLite
+                </>
+              ) : (
+                <>
+                  <WifiOff className="h-3 w-3" />
+                  Modo local
+                </>
+              )}
+            </span>
+          </div>
           <p className="mt-0.5 text-xs text-[#7c6660]">
-            Gerencie usuários, senhas e solicitações de recuperação ({PASSWORD_RECOVERY_EMAIL})
+            Gerencie usuários, senhas (criptografadas com scrypt) e solicitações de recuperação ({PASSWORD_RECOVERY_EMAIL})
           </p>
         </div>
 
@@ -293,7 +331,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* Create / Edit form */}
       {formOpen && (
         <form
-          onSubmit={handleSave}
+          onSubmit={(e) => void handleSave(e)}
           className="rounded-2xl border border-[#e4c9c3] bg-white p-5 shadow-xs"
         >
           <div className="flex items-center justify-between border-b border-[#f2e9e2] pb-3">
@@ -437,9 +475,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-[#b86b77] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+              disabled={isSaving}
+              className="rounded-xl bg-[#b86b77] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66] disabled:opacity-60"
             >
-              {form.editingId ? 'Salvar alterações' : 'Criar acesso'}
+              {isSaving
+                ? 'Salvando...'
+                : form.editingId
+                  ? 'Salvar alterações'
+                  : 'Criar acesso'}
             </button>
           </div>
         </form>
@@ -638,11 +681,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
       <section className="rounded-2xl border border-[#ebe0d7] bg-[#fcf8f5] p-4 text-[11px] leading-relaxed text-[#7c6660]">
         <p className="font-semibold text-[#5a4540]">
-          Armazenamento local dos acessos
+          Banco de dados e segurança das senhas
         </p>
         <p className="mt-1">
-          Como a aplicação roda 100% no navegador (sem servidor próprio), os acessos
-          criados e editados ficam salvos neste navegador via <code>localStorage</code>.
+          {storageMode === 'postgres'
+            ? 'Os acessos, senhas (hash scrypt), orçamentos, logo e pedidos de recuperação estão salvos no banco PostgreSQL compartilhado.'
+            : storageMode === 'sqlite'
+              ? 'Os acessos, senhas (hash scrypt), orçamentos, logo e pedidos de recuperação estão salvos no banco SQLite do servidor (data/fluirestore.db).'
+              : 'Servidor indisponível no momento — operando em modo local neste navegador.'}{' '}
           As solicitações de “Esqueci a senha” abrem seu cliente de e-mail para{' '}
           <strong>{PASSWORD_RECOVERY_EMAIL}</strong> e também ficam listadas acima.
         </p>
