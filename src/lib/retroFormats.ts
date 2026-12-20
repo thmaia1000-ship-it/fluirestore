@@ -363,6 +363,43 @@ export function getRetroPhotoWindowMm(format: RetroFormatSpec): {
   };
 }
 
+/**
+ * Returns an adaptive caption font size (in mm) sized for both inner width
+ * and bottom border height so phrases up to 40 chars + emoji fit cleanly
+ * across 1–2 wrapped lines without truncation or squishing.
+ */
+export function getRetroCaptionFontSizeMm(
+  format: RetroFormatSpec,
+  captionText: string,
+): number {
+  const win = getRetroPhotoWindowMm(format);
+  const charCount = Math.max(1, captionText.trim().length);
+  const base = Math.min(format.padBottomMm * 0.27, win.widthMm * 0.072);
+  const usableWidthMm = win.widthMm * 0.94;
+
+  const widthLimited =
+    charCount <= 26
+      ? usableWidthMm / (charCount * 0.48)
+      : (usableWidthMm * 1.55) / (charCount * 0.5);
+
+  const minFontMm = Math.max(2.0, Math.min(2.4, format.padBottomMm * 0.13));
+  const maxByTwoLinesHeight = (format.padBottomMm * 0.78) / 2.3;
+  const clamped = Math.max(
+    minFontMm,
+    Math.min(base, widthLimited, maxByTwoLinesHeight),
+  );
+  return Number(clamped.toFixed(2));
+}
+
+/**
+ * Returns a width- and height-aware month label font size (in mm) for the
+ * calendar template so narrow formats do not crowd the 7-column grid.
+ */
+export function getRetroCalendarMonthFontSizeMm(format: RetroFormatSpec): number {
+  const win = getRetroPhotoWindowMm(format);
+  return Number(Math.min(format.padBottomMm * 0.25, win.widthMm * 0.08).toFixed(2));
+}
+
 /** Returns exact physical A4 slot coordinates (in mm), centered horizontally and vertically. */
 export function getRetroFormatSlotRects(format: RetroFormatSpec): RetroSlotRect[] {
   const gridW = format.cols * format.widthMm + (format.cols - 1) * format.gapXMm;

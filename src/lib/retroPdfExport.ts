@@ -3,6 +3,8 @@ import { getImageRenderMetrics } from './cropMath';
 import { PAGE_HEIGHT_MM, PAGE_WIDTH_MM } from './layout';
 import {
   buildMonthCalendarGrid,
+  getRetroCalendarMonthFontSizeMm,
+  getRetroCaptionFontSizeMm,
   getRetroPhotoWindowMm,
   paginateRetroPhotos,
   RETRO_BORDER_MAP,
@@ -16,6 +18,64 @@ import {
 
 const MM_PER_INCH = 25.4;
 const PRINT_DPI = 300;
+
+function wrapCanvasTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidthPx: number,
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+
+  const lines: string[] = [];
+  let currentLine = '';
+
+  const pushLongToken = (token: string) => {
+    let chunk = '';
+    for (const char of Array.from(token)) {
+      const candidate = chunk + char;
+      if (chunk && ctx.measureText(candidate).width > maxWidthPx) {
+        lines.push(chunk);
+        chunk = char;
+      } else {
+        chunk = candidate;
+      }
+    }
+    if (chunk) {
+      currentLine = chunk;
+    }
+  };
+
+  for (const word of words) {
+    if (!currentLine) {
+      if (ctx.measureText(word).width > maxWidthPx) {
+        pushLongToken(word);
+      } else {
+        currentLine = word;
+      }
+      continue;
+    }
+
+    const candidate = `${currentLine} ${word}`;
+    if (ctx.measureText(candidate).width <= maxWidthPx) {
+      currentLine = candidate;
+    } else {
+      lines.push(currentLine);
+      currentLine = '';
+      if (ctx.measureText(word).width > maxWidthPx) {
+        pushLongToken(word);
+      } else {
+        currentLine = word;
+      }
+    }
+  }
+
+  if (currentLine) {
+    lines.push(currentLine);
+  }
+
+  return lines;
+}
 
 function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -104,7 +164,10 @@ export async function renderRetroCardToCanvas(
     const innerW = win.widthMm * pxPerMm;
 
     // Month & year label on the left
-    const monthFontPx = Math.max(12, Math.round(format.padBottomMm * 0.23 * pxPerMm));
+    const monthFontPx = Math.max(
+      12,
+      Math.round(getRetroCalendarMonthFontSizeMm(format) * pxPerMm),
+    );
     ctx.fillStyle = '#3a2e2b';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -156,17 +219,33 @@ export async function renderRetroCardToCanvas(
       .filter(Boolean)
       .join(' ');
     if (captionText) {
-      const fontSizePx = Math.round(format.padBottomMm * 0.27 * pxPerMm);
+      const maxWidthPx = win.widthMm * 0.94 * pxPerMm;
+      let fontSizePx = Math.max(
+        12,
+        Math.round(getRetroCaptionFontSizeMm(format, captionText) * pxPerMm),
+      );
+      const minFontPx = Math.max(10, Math.round(1.8 * pxPerMm));
+
       ctx.fillStyle = '#3a2e2b';
-      ctx.font = `600 ${fontSizePx}px "Caveat", "Segoe Script", Georgia, serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(
-        captionText,
-        canvas.width / 2,
-        bottomCenterY,
-        win.widthMm * pxPerMm,
-      );
+      ctx.font = `600 ${fontSizePx}px "Caveat", "Segoe Script", Georgia, serif`;
+
+      let lines = wrapCanvasTextLines(ctx, captionText, maxWidthPx);
+      while (
+        (lines.length > 2 || lines.length * fontSizePx * 1.15 > bottomHeightPx * 0.86) &&
+        fontSizePx > minFontPx
+      ) {
+        fontSizePx = Math.max(minFontPx, Math.floor(fontSizePx * 0.92));
+        ctx.font = `600 ${fontSizePx}px "Caveat", "Segoe Script", Georgia, serif`;
+        lines = wrapCanvasTextLines(ctx, captionText, maxWidthPx);
+      }
+
+      const lineHeightPx = fontSizePx * 1.15;
+      const startY = bottomCenterY - ((lines.length - 1) * lineHeightPx) / 2;
+      lines.forEach((line, idx) => {
+        ctx.fillText(line, canvas.width / 2, startY + idx * lineHeightPx);
+      });
     }
   }
 

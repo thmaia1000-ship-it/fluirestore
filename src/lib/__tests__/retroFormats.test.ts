@@ -4,11 +4,14 @@ import { PAGE_HEIGHT_MM, PAGE_WIDTH_MM } from '../layout';
 import {
   buildMonthCalendarGrid,
   calculateRetroSummary,
+  getRetroCalendarMonthFontSizeMm,
+  getRetroCaptionFontSizeMm,
   getRetroFormatSlotRects,
   getRetroPhotoWindowMm,
   paginateRetroPhotos,
   RETRO_BORDER_COLORS,
   RETRO_FILTERS,
+  RETRO_FORMAT_MAP,
   RETRO_FORMATS,
   RETRO_MODAL_EMOJIS,
   RETRO_QUICK_EMOJIS,
@@ -112,5 +115,42 @@ describe('Fotinhas Retrô FluireStore', () => {
     expect(mediaBoxMatch).not.toBeNull();
     expect(parseFloat(mediaBoxMatch![1])).toBeCloseTo(PAGE_WIDTH_MM * PT_PER_MM, 2);
     expect(parseFloat(mediaBoxMatch![2])).toBeCloseTo(PAGE_HEIGHT_MM * PT_PER_MM, 2);
+  });
+
+  test('ajusta fonte da legenda e calendário para caber frase inteira no Mini Retrô e demais formatos', () => {
+    const mini = RETRO_FORMAT_MAP['mini-retro'];
+    const quadrado = RETRO_FORMAT_MAP['quadrado-retro'];
+    const maxi = RETRO_FORMAT_MAP['maxi-retro'];
+    const longCaption = 'Colecionando momentos especiais juntos 🌸';
+    const shortCaption = 'Amor 🌸';
+
+    const miniLong = getRetroCaptionFontSizeMm(mini, longCaption);
+    const miniShort = getRetroCaptionFontSizeMm(mini, shortCaption);
+    const quadradoShort = getRetroCaptionFontSizeMm(quadrado, shortCaption);
+    const maxiShort = getRetroCaptionFontSizeMm(maxi, shortCaption);
+
+    expect(miniShort).toBeLessThan(quadradoShort);
+    expect(quadradoShort).toBeLessThan(maxiShort);
+    expect(miniLong).toBeLessThanOrEqual(miniShort);
+
+    // 2 lines at line-height 1.15 fit easily inside Mini Retrô bottom border (19 mm)
+    expect(2 * miniLong * 1.15).toBeLessThan(mini.padBottomMm);
+    // Estimated 2-line width fits comfortably inside Mini Retrô inner window (46 mm)
+    const miniWin = getRetroPhotoWindowMm(mini);
+    const estimatedTwoLinesWidth = (longCaption.length * 0.5 * miniLong) / 2;
+    expect(estimatedTwoLinesWidth).toBeLessThan(miniWin.widthMm);
+
+    for (const fmt of RETRO_FORMATS) {
+      const capShort = getRetroCaptionFontSizeMm(fmt, shortCaption);
+      const capLong = getRetroCaptionFontSizeMm(fmt, longCaption);
+      const monthFont = getRetroCalendarMonthFontSizeMm(fmt);
+
+      expect(capShort).toBeGreaterThan(0);
+      expect(capLong).toBeGreaterThan(0);
+      expect(capLong).toBeLessThanOrEqual(capShort);
+      expect(2 * capLong * 1.15).toBeLessThan(fmt.padBottomMm);
+      expect(monthFont).toBeGreaterThan(0);
+      expect(monthFont).toBeLessThanOrEqual(fmt.padBottomMm * 0.25 + 1e-6);
+    }
   });
 });

@@ -7,6 +7,8 @@ import {
 } from '../lib/cropMath';
 import {
   buildMonthCalendarGrid,
+  getRetroCalendarMonthFontSizeMm,
+  getRetroCaptionFontSizeMm,
   getRetroPhotoWindowMm,
   RETRO_BORDER_MAP,
   RETRO_BORDER_THICKNESS_MM,
@@ -152,6 +154,9 @@ export const RetroCard: React.FC<RetroCardProps> = ({
     data.templateMode === 'calendar'
       ? buildMonthCalendarGrid(data.calendarYear, data.calendarMonth)
       : [];
+  const captionText = [data.caption.trim(), data.emoji].filter(Boolean).join(' ');
+  const captionFontSizeMm = getRetroCaptionFontSizeMm(format, captionText);
+  const monthFontSizeMm = getRetroCalendarMonthFontSizeMm(format);
 
   return (
     <div style={outerStyle} className={className}>
@@ -227,8 +232,8 @@ export const RetroCard: React.FC<RetroCardProps> = ({
               className="font-handwriting shrink-0 font-bold leading-tight text-[#3a2e2b]"
               style={{
                 fontSize: isPrint
-                  ? `${(format.padBottomMm * 0.25).toFixed(2)}mm`
-                  : `${Math.max(10, Math.round(format.padBottomMm * 0.25 * pxPerMm))}px`,
+                  ? `${monthFontSizeMm.toFixed(2)}mm`
+                  : `${Math.max(9, monthFontSizeMm * pxPerMm).toFixed(1)}px`,
               }}
             >
               {RETRO_MONTH_SHORT[data.calendarMonth]} {data.calendarYear}
@@ -267,14 +272,17 @@ export const RetroCard: React.FC<RetroCardProps> = ({
           </div>
         ) : (
           <p
-            className="font-handwriting w-full truncate text-center font-bold text-[#3a2e2b]"
+            className="font-handwriting w-full whitespace-normal break-words text-center font-bold leading-[1.15] text-[#3a2e2b]"
             style={{
               fontSize: isPrint
-                ? `${(format.padBottomMm * 0.3).toFixed(2)}mm`
-                : `${Math.max(11, Math.round(format.padBottomMm * 0.3 * pxPerMm))}px`,
+                ? `${captionFontSizeMm.toFixed(2)}mm`
+                : `${Math.max(8, captionFontSizeMm * pxPerMm).toFixed(1)}px`,
+              overflowWrap: 'anywhere',
+              wordBreak: 'break-word',
+              paddingInline: isPrint ? '0.5mm' : '2px',
             }}
           >
-            {[data.caption.trim(), data.emoji].filter(Boolean).join(' ')}
+            {captionText}
           </p>
         )}
       </div>
