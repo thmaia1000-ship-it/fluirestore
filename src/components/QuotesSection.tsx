@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   ArrowLeft,
+  CheckCircle2,
   Cloud,
   Copy,
   Download,
@@ -9,6 +10,7 @@ import {
   HardDrive,
   ImageUp,
   MessageCircle,
+  Package,
   Pencil,
   Plus,
   Printer,
@@ -20,10 +22,18 @@ import {
   Sparkles,
   Trash2,
   WifiOff,
+  X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  PAYMENT_METHODS,
+  roundMoney,
+  type AcceptQuoteInput,
+  type Order,
+} from '../lib/finance';
 import type { QuoteStorageMode } from '../lib/quoteApi';
 import {
+  addDaysIsoDate,
   buildQuoteWhatsAppMessage,
   buildQuoteWhatsAppUrl,
   calculateItemSubtotal,
@@ -33,6 +43,7 @@ import {
   duplicateQuote,
   formatCurrencyBRL,
   formatDateBR,
+  getTodayIsoDate,
   normalizeWhatsAppPhone,
   QUOTE_STATUS_META,
   QUOTE_STATUS_ORDER,
@@ -47,6 +58,7 @@ type StatusFilter = 'todos' | QuoteStatus;
 
 export interface QuotesSectionProps {
   quotes: Quote[];
+  orders: Order[];
   customLogoDataUrl: string | null;
   storageMode: QuoteStorageMode;
   isSyncing: boolean;
@@ -56,22 +68,30 @@ export interface QuotesSectionProps {
     quote: Quote,
     isExisting: boolean,
   ) => Promise<{ ok: true; quote: Quote } | { ok: false; error: string }>;
+  onAcceptQuote: (
+    quote: Quote,
+    input: AcceptQuoteInput,
+  ) => Promise<{ ok: true; order: Order } | { ok: false; error: string }>;
   onDeleteQuote: (quoteId: string) => Promise<void>;
   onChangeCustomLogo: (dataUrl: string | null) => void;
   onActivePrintQuoteChange: (quote: Quote | null) => void;
+  onNavigateToOrders: () => void;
 }
 
 export const QuotesSection: React.FC<QuotesSectionProps> = ({
   quotes,
+  orders,
   customLogoDataUrl,
   storageMode,
   isSyncing,
   onRefreshQuotes,
   onReserveNumber,
   onSaveQuote,
+  onAcceptQuote,
   onDeleteQuote,
   onChangeCustomLogo,
   onActivePrintQuoteChange,
+  onNavigateToOrders,
 }) => {
   const [view, setView] = useState<QuoteView>('list');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('todos');
@@ -84,8 +104,25 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [lastWhatsAppLink, setLastWhatsAppLink] = useState<string | null>(null);
+  const [lastCreatedOrderNumber, setLastCreatedOrderNumber] = useState<string | null>(null);
   const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
+  const [acceptingQuote, setAcceptingQuote] = useState<Quote | null>(null);
+  const [acceptDownPayment, setAcceptDownPayment] = useState('');
+  const [acceptPaymentMethod, setAcceptPaymentMethod] = useState<string>('Pix');
+  const [acceptPaymentDate, setAcceptPaymentDate] = useState(getTodayIsoDate());
+  const [acceptDueDate, setAcceptDueDate] = useState(addDaysIsoDate(getTodayIsoDate(), 7));
+  const [acceptNotes, setAcceptNotes] = useState('');
+  const [acceptError, setAcceptError] = useState<string | null>(null);
+  const [isAccepting, setIsAccepting] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
+
+  const orderByQuoteId = useMemo(() => {
+    const map = new Map<string, Order>();
+    for (const order of orders) {
+      map.set(order.quoteId, order);
+    }
+    return map;
+  }, [orders]);
 
   const activePreviewQuote = useMemo(
     () => quotes.find((q) => q.id === previewQuoteId) ?? null,
@@ -133,9 +170,70 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
       });
   }, [quotes, statusFilter, searchTerm]);
 
-  const showNotice = (text: string, whatsAppLink: string | null = null) => {
+  const showNotice = (
+    text: string,
+    whatsAppLink: string | null = null,
+    createdOrderNumber: string | null = null,
+  ) => {
     setFeedback(text);
     setLastWhatsAppLink(whatsAppLink);
+    setLastCreatedOrderNumber(createdOrderNumber);
+  };
+
+  const openAcceptModal = (quote: Quote) => {
+    const totals = calculateQuoteTotals(quote);
+    const today = getTodayIsoDate();
+    setAcceptingQuote(quote);
+    setAcceptDownPayment(totals.total > 0 ? roundMoney(totals.total * 0.5).toFixed(2) : '');
+    setAcceptPaymentMethod('Pix');
+    setAcceptPaymentDate(today);
+    setAcceptDueDate(addDaysIsoDate(today, 7));
+    setAcceptNotes('');
+    setAcceptError(null);
+  };
+
+  const handleConfirmAccept = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!acceptingQuote) return;
+    const total = calculateQuoteTotals(acceptingQuote).total;
+    const parsedDown = parseFloat(acceptDownPayment.replace(',', '.'));
+    if (!Number.isFinite(parsedDown) || parsedDown <= 0) {
+      setAcceptError('Informe o valor de entrada (maior que zero) para iniciar a produção.');
+      return;
+    }
+    if (total > 0 && parsedDown > total + 0.005) {
+      setAcceptError('O valor de entrada não pode ultrapassar o valor total do orçamento.');
+      return;
+    }
+
+    setAcceptError(null);
+    setIsAccepting(true);
+    try {
+      const res = await onAcceptQuote(acceptingQuote, {
+        downPaymentAmount: roundMoney(parsedDown),
+        paymentMethod: acceptPaymentMethod,
+        paymentDate: acceptPaymentDate || getTodayIsoDate(),
+        dueDate: acceptDueDate || acceptPaymentDate || getTodayIsoDate(),
+        notes: acceptNotes.trim(),
+      });
+      if (!res.ok) {
+        setAcceptError(res.error);
+        return;
+      }
+      const orderNum = res.order.orderNumber;
+      const quoteNum = acceptingQuote.number;
+      const remaining = res.order.remainingAmount;
+      setAcceptingQuote(null);
+      showNotice(
+        remaining > 0
+          ? `Orçamento #${quoteNum} aceito! Pedido #${orderNum} criado em produção. ${formatCurrencyBRL(res.order.paidAmount)} em Recebidos e ${formatCurrencyBRL(remaining)} em Contas a Receber.`
+          : `Orçamento #${quoteNum} aceito e quitado! Pedido #${orderNum} criado em produção e ${formatCurrencyBRL(res.order.paidAmount)} enviado para Recebidos.`,
+        null,
+        orderNum,
+      );
+    } finally {
+      setIsAccepting(false);
+    }
   };
 
   const openWhatsAppUrl = (url: string, preopenedPopup?: Window | null) => {
@@ -452,17 +550,220 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
     />
   );
 
+  const acceptModal = acceptingQuote ? (() => {
+    const modalTotal = calculateQuoteTotals(acceptingQuote).total;
+    const parsedDown = parseFloat(acceptDownPayment.replace(',', '.'));
+    const validDown = Number.isFinite(parsedDown) ? roundMoney(parsedDown) : 0;
+    const remainingPreview = roundMoney(Math.max(0, modalTotal - validDown));
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="accept-quote-title"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[#3a2e2b]/45 p-4 backdrop-blur-[2px]"
+      >
+        <form
+          onSubmit={(e) => void handleConfirmAccept(e)}
+          className="w-full max-w-md rounded-3xl border border-[#ebe0d7] bg-white p-6 shadow-xl"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3
+                id="accept-quote-title"
+                className="font-display text-2xl font-bold text-[#3a2e2b]"
+              >
+                Aceitar e faturar #{acceptingQuote.number}
+              </h3>
+              <p className="mt-0.5 text-xs text-[#7c6660]">
+                {acceptingQuote.clientName.trim() || 'Cliente não informado'} · Total:{' '}
+                <strong className="text-[#b86b77]">{formatCurrencyBRL(modalTotal)}</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAcceptingQuote(null)}
+              className="rounded-xl p-1.5 text-[#8f756d] transition hover:bg-[#faf7f4]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {modalTotal <= 0 && (
+            <div className="mt-3 rounded-xl border border-[#edd1a4] bg-[#fdf5e8] px-3 py-2 text-xs text-[#9c6621]">
+              Este orçamento está com valor total R$ 0,00. Edite os itens antes de faturar, se preferir.
+            </div>
+          )}
+
+          {acceptError && (
+            <div className="mt-3 rounded-xl border border-[#ebd0c7] bg-[#fdf3f0] px-3 py-2 text-xs text-[#94473e]">
+              {acceptError}
+            </div>
+          )}
+
+          <div className="mt-4 space-y-3">
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#5a4540]">
+                  Valor de entrada p/ produção (R$)
+                </label>
+                {modalTotal > 0 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAcceptDownPayment(roundMoney(modalTotal * 0.5).toFixed(2))
+                      }
+                      className="rounded-lg border border-[#e4d7ce] bg-[#fcfaf8] px-2 py-0.5 text-[10px] font-semibold text-[#6c554f] hover:bg-[#f4ece6]"
+                    >
+                      50%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAcceptDownPayment(roundMoney(modalTotal).toFixed(2))}
+                      className="rounded-lg border border-[#e4d7ce] bg-[#fcfaf8] px-2 py-0.5 text-[10px] font-semibold text-[#6c554f] hover:bg-[#f4ece6]"
+                    >
+                      100%
+                    </button>
+                  </div>
+                )}
+              </div>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={acceptDownPayment}
+                onChange={(e) => setAcceptDownPayment(e.target.value)}
+                placeholder="0,00"
+                className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-sm font-bold tabular-nums outline-none focus:border-[#7e9a8b] focus:bg-white"
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-[#ebe0d7] bg-[#fcfaf8] p-3">
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-[#3d6b52]">
+                  Vai para Recebidos
+                </span>
+                <span className="text-sm font-bold tabular-nums text-[#3d6b52]">
+                  {formatCurrencyBRL(validDown)}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-[#3f6b84]">
+                  Contas a Receber
+                </span>
+                <span className="text-sm font-bold tabular-nums text-[#3f6b84]">
+                  {formatCurrencyBRL(remainingPreview)}
+                </span>
+              </div>
+              <p className="col-span-2 text-[10px] text-[#7c6660]">
+                Um novo <strong>Pedido em produção</strong> será criado automaticamente no menu Pedidos.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                  Forma da entrada
+                </label>
+                <select
+                  value={acceptPaymentMethod}
+                  onChange={(e) => setAcceptPaymentMethod(e.target.value)}
+                  className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-xs outline-none focus:border-[#7e9a8b] focus:bg-white"
+                >
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                  Data da entrada
+                </label>
+                <input
+                  type="date"
+                  value={acceptPaymentDate}
+                  onChange={(e) => setAcceptPaymentDate(e.target.value)}
+                  className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-xs outline-none focus:border-[#7e9a8b] focus:bg-white"
+                  required
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                Previsão de entrega / vencimento do saldo
+              </label>
+              <input
+                type="date"
+                value={acceptDueDate}
+                onChange={(e) => setAcceptDueDate(e.target.value)}
+                className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-xs outline-none focus:border-[#7e9a8b] focus:bg-white"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#5a4540]">
+                Observações do pedido (opcional)
+              </label>
+              <input
+                type="text"
+                value={acceptNotes}
+                onChange={(e) => setAcceptNotes(e.target.value)}
+                placeholder="Ex.: Aguardar envio das fotos"
+                className="w-full rounded-xl border border-[#e4d7ce] bg-[#fcfaf8] px-3 py-2 text-xs outline-none focus:border-[#7e9a8b] focus:bg-white"
+              />
+            </div>
+          </div>
+
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setAcceptingQuote(null)}
+              className="rounded-xl border border-[#e4d7ce] bg-white px-4 py-2 text-xs font-semibold text-[#5a4540] transition hover:bg-[#faf7f4]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={isAccepting}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b77] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66] disabled:opacity-60"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {isAccepting ? 'Gerando pedido...' : 'Confirmar aceite e entrada'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  })() : null;
+
   // ============== VIEW: PREVIEW / PRINT / PDF ==============
   if (view === 'preview' && activePreviewQuote) {
     const statusMeta = QUOTE_STATUS_META[activePreviewQuote.status];
+    const linkedOrder = orderByQuoteId.get(activePreviewQuote.id) ?? null;
     return (
       <div className="space-y-5">
         {logoInput}
+        {acceptModal}
 
         {feedback && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#d2e2d8] bg-[#f2f8f4] px-4 py-2.5 text-xs font-medium text-[#3d644f]">
             <span>{feedback}</span>
             <div className="flex items-center gap-3">
+              {lastCreatedOrderNumber && (
+                <button
+                  type="button"
+                  onClick={onNavigateToOrders}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#c9dfd2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3d6b52] transition hover:bg-[#e7f3ec]"
+                >
+                  <Package className="h-3.5 w-3.5" />
+                  Ver pedido #{lastCreatedOrderNumber}
+                </button>
+              )}
               {lastWhatsAppLink && (
                 <a
                   href={lastWhatsAppLink}
@@ -479,6 +780,7 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
                 onClick={() => {
                   setFeedback(null);
                   setLastWhatsAppLink(null);
+                  setLastCreatedOrderNumber(null);
                 }}
                 className="text-[11px] underline opacity-80 hover:opacity-100"
               >
@@ -571,6 +873,27 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
               <MessageCircle className="h-4 w-4" />
               Enviar no WhatsApp
             </button>
+            {linkedOrder ? (
+              <button
+                type="button"
+                onClick={onNavigateToOrders}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#c9dfd2] bg-[#f1f7f3] px-3.5 py-2 text-xs font-semibold text-[#3d6b52] transition hover:bg-[#e3f0e8]"
+              >
+                <Package className="h-3.5 w-3.5" />
+                Pedido #{linkedOrder.orderNumber}
+              </button>
+            ) : (
+              activePreviewQuote.status !== 'recusado' && (
+                <button
+                  type="button"
+                  onClick={() => openAcceptModal(activePreviewQuote)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#b86b77] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  Aceitar e faturar
+                </button>
+              )
+            )}
           </div>
         </div>
 
@@ -1115,11 +1438,22 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
   return (
     <div className="space-y-5">
       {logoInput}
+      {acceptModal}
 
       {feedback && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#d2e2d8] bg-[#f2f8f4] px-4 py-2.5 text-xs font-medium text-[#3d644f]">
           <span>{feedback}</span>
           <div className="flex items-center gap-3">
+            {lastCreatedOrderNumber && (
+              <button
+                type="button"
+                onClick={onNavigateToOrders}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#c9dfd2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3d6b52] transition hover:bg-[#e7f3ec]"
+              >
+                <Package className="h-3.5 w-3.5" />
+                Ver pedido #{lastCreatedOrderNumber}
+              </button>
+            )}
             {lastWhatsAppLink && (
               <a
                 href={lastWhatsAppLink}
@@ -1136,6 +1470,7 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
               onClick={() => {
                 setFeedback(null);
                 setLastWhatsAppLink(null);
+                setLastCreatedOrderNumber(null);
               }}
               className="text-[11px] underline opacity-80 hover:opacity-100"
             >
@@ -1316,6 +1651,7 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
           {filteredQuotes.map((quote) => {
             const totals = calculateQuoteTotals(quote);
             const meta = QUOTE_STATUS_META[quote.status];
+            const linkedOrder = orderByQuoteId.get(quote.id) ?? null;
             return (
               <article
                 key={quote.id}
@@ -1378,6 +1714,28 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
                       <Eye className="h-3.5 w-3.5" />
                       Ver / PDF
                     </button>
+                    {linkedOrder ? (
+                      <button
+                        type="button"
+                        onClick={onNavigateToOrders}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#c9dfd2] bg-[#f1f7f3] px-3 py-2 text-xs font-semibold text-[#3d6b52] transition hover:bg-[#e3f0e8]"
+                      >
+                        <Package className="h-3.5 w-3.5" />
+                        Pedido #{linkedOrder.orderNumber}
+                      </button>
+                    ) : (
+                      quote.status !== 'recusado' && (
+                        <button
+                          type="button"
+                          onClick={() => openAcceptModal(quote)}
+                          aria-label={`Aceitar e faturar orçamento ${quote.number}`}
+                          className="inline-flex items-center gap-1 rounded-xl bg-[#b86b77] px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#a35a66]"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Aceitar e faturar
+                        </button>
+                      )
+                    )}
                     <button
                       type="button"
                       onClick={() => handleSendQuoteWhatsApp(quote)}

@@ -287,6 +287,16 @@ export function createAppServer(db, options = {}) {
         return;
       }
 
+      const quoteAcceptMatch = /^\/api\/quotes\/([^/]+)\/accept$/.exec(pathname);
+      if (quoteAcceptMatch && method === 'POST') {
+        await requireAuth(req, db);
+        const quoteId = decodeURIComponent(quoteAcceptMatch[1]);
+        const body = await readJsonBody(req);
+        const result = await db.acceptQuote(quoteId, body);
+        sendJson(res, 201, result);
+        return;
+      }
+
       const quoteMatch = /^\/api\/quotes\/([^/]+)$/.exec(pathname);
       if (quoteMatch) {
         await requireAuth(req, db);
@@ -299,6 +309,85 @@ export function createAppServer(db, options = {}) {
         }
         if (method === 'DELETE') {
           const result = await db.deleteQuote(quoteId);
+          sendJson(res, 200, result);
+          return;
+        }
+      }
+
+      // ---------- Orders & Finance routes ----------
+      if (pathname === '/api/orders' && method === 'GET') {
+        await requireAuth(req, db);
+        const result = await db.listOrders();
+        sendJson(res, 200, result);
+        return;
+      }
+
+      const orderStatusMatch = /^\/api\/orders\/([^/]+)\/status$/.exec(pathname);
+      if (orderStatusMatch && method === 'PUT') {
+        await requireAuth(req, db);
+        const orderId = decodeURIComponent(orderStatusMatch[1]);
+        const body = await readJsonBody(req);
+        const result = await db.updateOrderStatus(orderId, body?.status);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      const orderFinishMatch = /^\/api\/orders\/([^/]+)\/finish$/.exec(pathname);
+      if (orderFinishMatch && method === 'POST') {
+        await requireAuth(req, db);
+        const orderId = decodeURIComponent(orderFinishMatch[1]);
+        const body = await readJsonBody(req);
+        const result = await db.finishOrder(orderId, body);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      const orderMatch = /^\/api\/orders\/([^/]+)$/.exec(pathname);
+      if (orderMatch && method === 'DELETE') {
+        await requireAuth(req, db);
+        const orderId = decodeURIComponent(orderMatch[1]);
+        const result = await db.deleteOrder(orderId);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/finance/entries' && method === 'GET') {
+        await requireAuth(req, db);
+        const result = await db.listFinancialEntries();
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/finance/entries' && method === 'POST') {
+        await requireAuth(req, db);
+        const body = await readJsonBody(req);
+        const result = await db.createFinancialEntry(body);
+        sendJson(res, 201, result);
+        return;
+      }
+
+      const financeSettleMatch = /^\/api\/finance\/entries\/([^/]+)\/settle$/.exec(pathname);
+      if (financeSettleMatch && method === 'POST') {
+        await requireAuth(req, db);
+        const entryId = decodeURIComponent(financeSettleMatch[1]);
+        const body = await readJsonBody(req);
+        const result = await db.settleFinancialEntry(entryId, body);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      const financeEntryMatch = /^\/api\/finance\/entries\/([^/]+)$/.exec(pathname);
+      if (financeEntryMatch) {
+        await requireAuth(req, db);
+        const entryId = decodeURIComponent(financeEntryMatch[1]);
+        if (method === 'PUT') {
+          const body = await readJsonBody(req);
+          const result = await db.updateFinancialEntry(entryId, body);
+          sendJson(res, 200, result);
+          return;
+        }
+        if (method === 'DELETE') {
+          const result = await db.deleteFinancialEntry(entryId);
           sendJson(res, 200, result);
           return;
         }

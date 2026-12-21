@@ -112,6 +112,97 @@ function rowToResetRequest(row) {
   };
 }
 
+const ORDER_NUMBER_REGEX = /^PED-(\d{4})-(\d+)$/i;
+const VALID_ORDER_STATUSES = ['em_producao', 'pronto', 'finalizado', 'cancelado'];
+const VALID_FINANCE_KINDS = ['recebido', 'a_receber', 'a_pagar'];
+
+function roundMoney(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Number(num.toFixed(2));
+}
+
+function computeQuoteTotal(items, discount, shipping) {
+  const subtotal = (Array.isArray(items) ? items : []).reduce((acc, item) => {
+    const qty = Number.isFinite(Number(item?.quantity)) ? Math.max(0, Number(item.quantity)) : 0;
+    const price = Number.isFinite(Number(item?.unitPrice)) ? Math.max(0, Number(item.unitPrice)) : 0;
+    return acc + Number((qty * price).toFixed(2));
+  }, 0);
+  const safeDiscount = Math.min(subtotal, roundMoney(discount));
+  const safeShipping = roundMoney(shipping);
+  return roundMoney(Math.max(0, subtotal - safeDiscount + safeShipping));
+}
+
+function formatOrderNumber(year, sequence) {
+  return `PED-${year}-${String(sequence).padStart(3, '0')}`;
+}
+
+function parseOrderNumber(numberStr) {
+  if (typeof numberStr !== 'string') return null;
+  const match = ORDER_NUMBER_REGEX.exec(numberStr.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const sequence = Number(match[2]);
+  if (!Number.isInteger(year) || !Number.isInteger(sequence) || sequence < 1) {
+    return null;
+  }
+  return { year, sequence };
+}
+
+function rowToOrder(row) {
+  let items = [];
+  try {
+    const parsed = JSON.parse(row.items_json || '[]');
+    if (Array.isArray(parsed)) items = parsed;
+  } catch {
+    items = [];
+  }
+  return {
+    id: row.id,
+    orderNumber: row.order_number,
+    quoteId: row.quote_id,
+    quoteNumber: row.quote_number,
+    clientName: row.client_name || '',
+    clientPhone: row.client_phone || '',
+    clientEmail: row.client_email || '',
+    items,
+    totalAmount: Number(row.total_amount || 0),
+    downPaymentAmount: Number(row.down_payment_amount || 0),
+    paidAmount: Number(row.paid_amount || 0),
+    remainingAmount: Number(row.remaining_amount || 0),
+    status: VALID_ORDER_STATUSES.includes(row.status) ? row.status : 'em_producao',
+    paymentMethod: row.payment_method || '',
+    deliveryTime: row.delivery_time || '',
+    notes: row.notes || '',
+    acceptedAt: row.accepted_at || '',
+    dueDate: row.due_date || '',
+    finishedAt: row.finished_at || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function rowToFinancialEntry(row) {
+  return {
+    id: row.id,
+    kind: VALID_FINANCE_KINDS.includes(row.kind) ? row.kind : 'recebido',
+    status: row.status === 'pago' ? 'pago' : 'pendente',
+    category: row.category || '',
+    description: row.description || '',
+    counterparty: row.counterparty || '',
+    amount: Number(row.amount || 0),
+    dueDate: row.due_date || '',
+    paidAt: row.paid_at || null,
+    paymentMethod: row.payment_method || '',
+    orderId: row.order_id || null,
+    quoteId: row.quote_id || null,
+    quoteNumber: row.quote_number || '',
+    notes: row.notes || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 function translatePgPlaceholdersToSqlite(sql, params = []) {
   const expanded = [];
   const translated = sql.replace(/\$(\d+)/g, (_, idxStr) => {
@@ -340,6 +431,63 @@ export class FluireDatabase {
         value TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS order_counters (
+        year INTEGER PRIMARY KEY,
+        last_sequence INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS orders (
+        id TEXT PRIMARY KEY,
+        order_number TEXT NOT NULL,
+        quote_id TEXT NOT NULL,
+        quote_number TEXT NOT NULL,
+        client_name TEXT NOT NULL DEFAULT '',
+        client_phone TEXT NOT NULL DEFAULT '',
+        client_email TEXT NOT NULL DEFAULT '',
+        items_json TEXT NOT NULL DEFAULT '[]',
+        total_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+        down_payment_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+        paid_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+        remaining_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'em_producao',
+        payment_method TEXT NOT NULL DEFAULT '',
+        delivery_time TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        accepted_at TEXT NOT NULL,
+        due_date TEXT NOT NULL DEFAULT '',
+        finished_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_number_lower
+        ON orders (LOWER(order_number));
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_quote_id
+        ON orders (quote_id);
+
+      CREATE TABLE IF NOT EXISTS financial_entries (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pendente',
+        category TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL,
+        counterparty TEXT NOT NULL DEFAULT '',
+        amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+        due_date TEXT NOT NULL,
+        paid_at TEXT,
+        payment_method TEXT NOT NULL DEFAULT '',
+        order_id TEXT,
+        quote_id TEXT,
+        quote_number TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_financial_entries_order_id
+        ON financial_entries (order_id);
     `);
 
     // Seed default admin account if users table is empty
@@ -919,6 +1067,680 @@ export class FluireDatabase {
         quotes: allRows.map(rowToQuote),
         counters,
         reassigned,
+        backend: this.backend,
+      };
+    });
+  }
+
+  // ==================== ORDERS & FINANCE ====================
+
+  async _reserveOrderNumberInTx(tx, requestedYear) {
+    const year = normalizeYear(requestedYear);
+    const counterRow = await tx.get(
+      'SELECT last_sequence FROM order_counters WHERE year = $1',
+      [year],
+    );
+    let maxSeq = Number(counterRow?.last_sequence ?? 0);
+
+    const existingRows = await tx.all('SELECT order_number FROM orders');
+    for (const r of existingRows) {
+      const parsed = parseOrderNumber(r.order_number);
+      if (parsed && parsed.year === year && parsed.sequence > maxSeq) {
+        maxSeq = parsed.sequence;
+      }
+    }
+
+    const nextSeq = maxSeq + 1;
+    await tx.run(
+      `INSERT INTO order_counters (year, last_sequence) VALUES ($1, $2)
+       ON CONFLICT (year) DO UPDATE SET last_sequence = $2`,
+      [year, nextSeq],
+    );
+
+    return {
+      orderNumber: formatOrderNumber(year, nextSeq),
+      year,
+      sequence: nextSeq,
+    };
+  }
+
+  async listOrders() {
+    const rows = await this.driver.all(
+      'SELECT * FROM orders ORDER BY created_at DESC',
+    );
+    return {
+      orders: rows.map(rowToOrder),
+      backend: this.backend,
+    };
+  }
+
+  async listFinancialEntries() {
+    const rows = await this.driver.all(
+      'SELECT * FROM financial_entries ORDER BY due_date DESC, created_at DESC',
+    );
+    return {
+      entries: rows.map(rowToFinancialEntry),
+      backend: this.backend,
+    };
+  }
+
+  async acceptQuote(quoteId, payload = {}) {
+    return this.driver.transaction(async (tx) => {
+      const quoteRow = await tx.get('SELECT * FROM quotes WHERE id = $1', [quoteId]);
+      if (!quoteRow) {
+        throw new HttpError(404, 'Orçamento não encontrado.');
+      }
+
+      const existingOrder = await tx.get(
+        'SELECT id, order_number FROM orders WHERE quote_id = $1',
+        [quoteId],
+      );
+      if (existingOrder) {
+        throw new HttpError(
+          409,
+          `O orçamento #${quoteRow.number} já foi aceito (Pedido #${existingOrder.order_number}).`,
+        );
+      }
+
+      let items = [];
+      try {
+        const parsed = JSON.parse(quoteRow.items_json || '[]');
+        if (Array.isArray(parsed)) items = parsed;
+      } catch {
+        items = [];
+      }
+
+      const totalAmount = computeQuoteTotal(
+        items,
+        quoteRow.discount,
+        quoteRow.shipping,
+      );
+      const paidAmount = roundMoney(payload?.downPaymentAmount);
+
+      if (paidAmount <= 0) {
+        throw new HttpError(
+          400,
+          'Informe um valor de entrada maior que zero para iniciar a produção.',
+        );
+      }
+      if (totalAmount > 0 && paidAmount > totalAmount + 0.005) {
+        throw new HttpError(
+          400,
+          'O valor de entrada não pode ultrapassar o total do orçamento.',
+        );
+      }
+
+      const remainingAmount = roundMoney(Math.max(0, totalAmount - paidAmount));
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+      const paymentDate = String(payload?.paymentDate || today).trim() || today;
+      const dueDate = String(payload?.dueDate || paymentDate).trim() || paymentDate;
+      const paymentMethod = String(payload?.paymentMethod || 'Pix').trim() || 'Pix';
+      const notes =
+        payload?.notes !== undefined
+          ? String(payload.notes)
+          : String(quoteRow.notes || '');
+
+      const { orderNumber } = await this._reserveOrderNumberInTx(
+        tx,
+        Number(paymentDate.slice(0, 4)) || new Date().getFullYear(),
+      );
+      const orderId = createId('ped');
+
+      await tx.run(
+        'UPDATE quotes SET status = $1, updated_at = $2 WHERE id = $3',
+        ['aprovado', now, quoteId],
+      );
+
+      await tx.run(
+        `INSERT INTO orders (
+          id, order_number, quote_id, quote_number, client_name, client_phone, client_email,
+          items_json, total_amount, down_payment_amount, paid_amount, remaining_amount,
+          status, payment_method, delivery_time, notes, accepted_at, due_date, finished_at,
+          created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+        [
+          orderId,
+          orderNumber,
+          quoteRow.id,
+          quoteRow.number,
+          String(quoteRow.client_name || ''),
+          String(quoteRow.client_phone || ''),
+          String(quoteRow.client_email || ''),
+          JSON.stringify(items),
+          totalAmount,
+          paidAmount,
+          paidAmount,
+          remainingAmount,
+          'em_producao',
+          paymentMethod,
+          String(quoteRow.delivery_time || ''),
+          notes,
+          paymentDate,
+          dueDate,
+          null,
+          now,
+          now,
+        ],
+      );
+
+      await tx.run(
+        `INSERT INTO financial_entries (
+          id, kind, status, category, description, counterparty, amount,
+          due_date, paid_at, payment_method, order_id, quote_id, quote_number,
+          notes, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+        [
+          createId('fin'),
+          'recebido',
+          'pago',
+          'Entrada de pedido',
+          `Entrada pedido #${orderNumber} (Orç. #${quoteRow.number})`,
+          String(quoteRow.client_name || ''),
+          paidAmount,
+          paymentDate,
+          paymentDate,
+          paymentMethod,
+          orderId,
+          quoteRow.id,
+          quoteRow.number,
+          String(payload?.notes || ''),
+          now,
+          now,
+        ],
+      );
+
+      if (remainingAmount > 0) {
+        await tx.run(
+          `INSERT INTO financial_entries (
+            id, kind, status, category, description, counterparty, amount,
+            due_date, paid_at, payment_method, order_id, quote_id, quote_number,
+            notes, created_at, updated_at
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+          [
+            createId('fin'),
+            'a_receber',
+            'pendente',
+            'Saldo de pedido',
+            `Saldo restante pedido #${orderNumber} (Orç. #${quoteRow.number})`,
+            String(quoteRow.client_name || ''),
+            remainingAmount,
+            dueDate,
+            null,
+            '',
+            orderId,
+            quoteRow.id,
+            quoteRow.number,
+            '',
+            now,
+            now,
+          ],
+        );
+      }
+
+      const [savedOrderRow, savedQuoteRow, allQuoteRows, allOrderRows, allEntryRows] =
+        await Promise.all([
+          tx.get('SELECT * FROM orders WHERE id = $1', [orderId]),
+          tx.get('SELECT * FROM quotes WHERE id = $1', [quoteId]),
+          tx.all('SELECT * FROM quotes ORDER BY updated_at DESC'),
+          tx.all('SELECT * FROM orders ORDER BY created_at DESC'),
+          tx.all('SELECT * FROM financial_entries ORDER BY due_date DESC, created_at DESC'),
+        ]);
+
+      return {
+        order: rowToOrder(savedOrderRow),
+        quote: rowToQuote(savedQuoteRow),
+        quotes: allQuoteRows.map(rowToQuote),
+        orders: allOrderRows.map(rowToOrder),
+        entries: allEntryRows.map(rowToFinancialEntry),
+        backend: this.backend,
+      };
+    });
+  }
+
+  async updateOrderStatus(orderId, status) {
+    if (!VALID_ORDER_STATUSES.includes(status)) {
+      throw new HttpError(400, 'Status de pedido inválido.');
+    }
+    return this.driver.transaction(async (tx) => {
+      const existing = await tx.get('SELECT * FROM orders WHERE id = $1', [orderId]);
+      if (!existing) {
+        throw new HttpError(404, 'Pedido não encontrado.');
+      }
+      const now = new Date().toISOString();
+      const finishedAt = status === 'finalizado' ? existing.finished_at || now : null;
+      await tx.run(
+        'UPDATE orders SET status = $1, finished_at = $2, updated_at = $3 WHERE id = $4',
+        [status, finishedAt, now, orderId],
+      );
+
+      const [savedRow, allRows] = await Promise.all([
+        tx.get('SELECT * FROM orders WHERE id = $1', [orderId]),
+        tx.all('SELECT * FROM orders ORDER BY created_at DESC'),
+      ]);
+
+      return {
+        order: rowToOrder(savedRow),
+        orders: allRows.map(rowToOrder),
+        backend: this.backend,
+      };
+    });
+  }
+
+  async finishOrder(orderId, payload = {}) {
+    return this.driver.transaction(async (tx) => {
+      const orderRow = await tx.get('SELECT * FROM orders WHERE id = $1', [orderId]);
+      if (!orderRow) {
+        throw new HttpError(404, 'Pedido não encontrado.');
+      }
+      if (orderRow.status === 'finalizado') {
+        throw new HttpError(409, 'Este pedido já está finalizado.');
+      }
+      if (orderRow.status === 'cancelado') {
+        throw new HttpError(409, 'Não é possível finalizar um pedido cancelado.');
+      }
+
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+      const paymentDate = String(payload?.paymentDate || today).trim() || today;
+      const paymentMethod = String(payload?.paymentMethod || 'Pix').trim() || 'Pix';
+      const finalPaymentAmount =
+        payload?.finalPaymentAmount !== undefined
+          ? roundMoney(payload.finalPaymentAmount)
+          : roundMoney(orderRow.remaining_amount);
+      const newPaidAmount = roundMoney(
+        Number(orderRow.paid_amount || 0) + finalPaymentAmount,
+      );
+      const newRemainingAmount = roundMoney(
+        Math.max(0, Number(orderRow.total_amount || 0) - newPaidAmount),
+      );
+      const nextNotes =
+        payload?.notes !== undefined
+          ? String(payload.notes)
+          : String(orderRow.notes || '');
+
+      await tx.run(
+        `UPDATE orders
+         SET status = $1, paid_amount = $2, remaining_amount = $3,
+             notes = $4, finished_at = $5, updated_at = $6
+         WHERE id = $7`,
+        ['finalizado', newPaidAmount, newRemainingAmount, nextNotes, now, now, orderId],
+      );
+
+      await tx.run(
+        'UPDATE quotes SET status = $1, updated_at = $2 WHERE id = $3',
+        ['concluido', now, orderRow.quote_id],
+      );
+
+      if (finalPaymentAmount > 0) {
+        const openEntry = await tx.get(
+          `SELECT * FROM financial_entries
+           WHERE order_id = $1 AND kind = 'a_receber' AND status = 'pendente'
+           ORDER BY created_at ASC`,
+          [orderId],
+        );
+
+        if (openEntry) {
+          const openAmount = roundMoney(openEntry.amount);
+          if (finalPaymentAmount >= openAmount - 0.005) {
+            await tx.run(
+              `UPDATE financial_entries
+               SET kind = 'recebido', status = 'pago', category = $1,
+                   description = $2, amount = $3, due_date = $4, paid_at = $5,
+                   payment_method = $6, updated_at = $7
+               WHERE id = $8`,
+              [
+                'Quitação de pedido',
+                `Quitação pedido #${orderRow.order_number} (Orç. #${orderRow.quote_number})`,
+                finalPaymentAmount,
+                paymentDate,
+                paymentDate,
+                paymentMethod,
+                now,
+                openEntry.id,
+              ],
+            );
+          } else {
+            const leftAmount = roundMoney(openAmount - finalPaymentAmount);
+            await tx.run(
+              'UPDATE financial_entries SET amount = $1, updated_at = $2 WHERE id = $3',
+              [leftAmount, now, openEntry.id],
+            );
+            await tx.run(
+              `INSERT INTO financial_entries (
+                id, kind, status, category, description, counterparty, amount,
+                due_date, paid_at, payment_method, order_id, quote_id, quote_number,
+                notes, created_at, updated_at
+              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+              [
+                createId('fin'),
+                'recebido',
+                'pago',
+                'Quitação de pedido',
+                `Pagamento pedido #${orderRow.order_number} (Orç. #${orderRow.quote_number})`,
+                String(orderRow.client_name || ''),
+                finalPaymentAmount,
+                paymentDate,
+                paymentDate,
+                paymentMethod,
+                orderId,
+                orderRow.quote_id,
+                orderRow.quote_number,
+                String(payload?.notes || ''),
+                now,
+                now,
+              ],
+            );
+          }
+        } else {
+          await tx.run(
+            `INSERT INTO financial_entries (
+              id, kind, status, category, description, counterparty, amount,
+              due_date, paid_at, payment_method, order_id, quote_id, quote_number,
+              notes, created_at, updated_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+            [
+              createId('fin'),
+              'recebido',
+              'pago',
+              'Quitação de pedido',
+              `Quitação pedido #${orderRow.order_number} (Orç. #${orderRow.quote_number})`,
+              String(orderRow.client_name || ''),
+              finalPaymentAmount,
+              paymentDate,
+              paymentDate,
+              paymentMethod,
+              orderId,
+              orderRow.quote_id,
+              orderRow.quote_number,
+              String(payload?.notes || ''),
+              now,
+              now,
+            ],
+          );
+        }
+      }
+
+      const [savedOrderRow, allQuoteRows, allOrderRows, allEntryRows] =
+        await Promise.all([
+          tx.get('SELECT * FROM orders WHERE id = $1', [orderId]),
+          tx.all('SELECT * FROM quotes ORDER BY updated_at DESC'),
+          tx.all('SELECT * FROM orders ORDER BY created_at DESC'),
+          tx.all('SELECT * FROM financial_entries ORDER BY due_date DESC, created_at DESC'),
+        ]);
+
+      return {
+        order: rowToOrder(savedOrderRow),
+        quotes: allQuoteRows.map(rowToQuote),
+        orders: allOrderRows.map(rowToOrder),
+        entries: allEntryRows.map(rowToFinancialEntry),
+        backend: this.backend,
+      };
+    });
+  }
+
+  async deleteOrder(orderId) {
+    return this.driver.transaction(async (tx) => {
+      await tx.run(
+        `DELETE FROM financial_entries
+         WHERE order_id = $1 AND kind = 'a_receber' AND status = 'pendente'`,
+        [orderId],
+      );
+      const res = await tx.run('DELETE FROM orders WHERE id = $1', [orderId]);
+      const [allOrderRows, allEntryRows] = await Promise.all([
+        tx.all('SELECT * FROM orders ORDER BY created_at DESC'),
+        tx.all('SELECT * FROM financial_entries ORDER BY due_date DESC, created_at DESC'),
+      ]);
+      return {
+        deleted: res.changes > 0,
+        orders: allOrderRows.map(rowToOrder),
+        entries: allEntryRows.map(rowToFinancialEntry),
+        backend: this.backend,
+      };
+    });
+  }
+
+  async createFinancialEntry(payload = {}) {
+    const kind = String(payload?.kind || '').trim();
+    if (!VALID_FINANCE_KINDS.includes(kind)) {
+      throw new HttpError(400, 'Tipo de lançamento inválido.');
+    }
+    const description = String(payload?.description || '').trim();
+    if (!description) {
+      throw new HttpError(400, 'Informe uma descrição para o lançamento.');
+    }
+    const amount = roundMoney(payload?.amount);
+    if (amount <= 0) {
+      throw new HttpError(400, 'O valor do lançamento deve ser maior que zero.');
+    }
+
+    const now = new Date().toISOString();
+    const today = now.slice(0, 10);
+    const dueDate = String(payload?.dueDate || today).trim() || today;
+    const status =
+      kind === 'recebido'
+        ? 'pago'
+        : kind === 'a_receber'
+          ? 'pendente'
+          : payload?.status === 'pago'
+            ? 'pago'
+            : 'pendente';
+    const paidAt = status === 'pago' ? String(payload?.paidAt || dueDate) : null;
+    const id = createId('fin');
+
+    await this.driver.run(
+      `INSERT INTO financial_entries (
+        id, kind, status, category, description, counterparty, amount,
+        due_date, paid_at, payment_method, order_id, quote_id, quote_number,
+        notes, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+      [
+        id,
+        kind,
+        status,
+        String(payload?.category || '').trim(),
+        description,
+        String(payload?.counterparty || '').trim(),
+        amount,
+        dueDate,
+        paidAt,
+        String(payload?.paymentMethod || '').trim(),
+        payload?.orderId ? String(payload.orderId) : null,
+        payload?.quoteId ? String(payload.quoteId) : null,
+        String(payload?.quoteNumber || '').trim(),
+        String(payload?.notes || '').trim(),
+        now,
+        now,
+      ],
+    );
+
+    const [savedRow, allRows] = await Promise.all([
+      this.driver.get('SELECT * FROM financial_entries WHERE id = $1', [id]),
+      this.driver.all('SELECT * FROM financial_entries ORDER BY due_date DESC, created_at DESC'),
+    ]);
+
+    return {
+      entry: rowToFinancialEntry(savedRow),
+      entries: allRows.map(rowToFinancialEntry),
+      backend: this.backend,
+    };
+  }
+
+  async updateFinancialEntry(entryId, payload = {}) {
+    return this.driver.transaction(async (tx) => {
+      const existing = await tx.get(
+        'SELECT * FROM financial_entries WHERE id = $1',
+        [entryId],
+      );
+      if (!existing) {
+        throw new HttpError(404, 'Lançamento financeiro não encontrado.');
+      }
+
+      const kind =
+        payload?.kind !== undefined ? String(payload.kind).trim() : existing.kind;
+      if (!VALID_FINANCE_KINDS.includes(kind)) {
+        throw new HttpError(400, 'Tipo de lançamento inválido.');
+      }
+      const description =
+        payload?.description !== undefined
+          ? String(payload.description).trim()
+          : existing.description;
+      if (!description) {
+        throw new HttpError(400, 'Informe uma descrição para o lançamento.');
+      }
+      const amount =
+        payload?.amount !== undefined ? roundMoney(payload.amount) : roundMoney(existing.amount);
+      if (amount <= 0) {
+        throw new HttpError(400, 'O valor do lançamento deve ser maior que zero.');
+      }
+
+      const now = new Date().toISOString();
+      const dueDate =
+        payload?.dueDate !== undefined
+          ? String(payload.dueDate || existing.due_date).trim()
+          : existing.due_date;
+      const status =
+        kind === 'recebido'
+          ? 'pago'
+          : kind === 'a_receber'
+            ? 'pendente'
+            : payload?.status !== undefined
+              ? payload.status === 'pago'
+                ? 'pago'
+                : 'pendente'
+              : existing.status;
+      const paidAt =
+        status === 'pago'
+          ? String(payload?.paidAt || existing.paid_at || dueDate)
+          : null;
+
+      await tx.run(
+        `UPDATE financial_entries
+         SET kind = $1, status = $2, category = $3, description = $4,
+             counterparty = $5, amount = $6, due_date = $7, paid_at = $8,
+             payment_method = $9, notes = $10, updated_at = $11
+         WHERE id = $12`,
+        [
+          kind,
+          status,
+          payload?.category !== undefined ? String(payload.category).trim() : existing.category,
+          description,
+          payload?.counterparty !== undefined
+            ? String(payload.counterparty).trim()
+            : existing.counterparty,
+          amount,
+          dueDate,
+          paidAt,
+          payload?.paymentMethod !== undefined
+            ? String(payload.paymentMethod).trim()
+            : existing.payment_method,
+          payload?.notes !== undefined ? String(payload.notes).trim() : existing.notes,
+          now,
+          entryId,
+        ],
+      );
+
+      const [savedRow, allRows] = await Promise.all([
+        tx.get('SELECT * FROM financial_entries WHERE id = $1', [entryId]),
+        tx.all('SELECT * FROM financial_entries ORDER BY due_date DESC, created_at DESC'),
+      ]);
+
+      return {
+        entry: rowToFinancialEntry(savedRow),
+        entries: allRows.map(rowToFinancialEntry),
+        backend: this.backend,
+      };
+    });
+  }
+
+  async settleFinancialEntry(entryId, payload = {}) {
+    return this.driver.transaction(async (tx) => {
+      const existing = await tx.get(
+        'SELECT * FROM financial_entries WHERE id = $1',
+        [entryId],
+      );
+      if (!existing) {
+        throw new HttpError(404, 'Lançamento financeiro não encontrado.');
+      }
+
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+      const paymentDate = String(payload?.paymentDate || today).trim() || today;
+      const paymentMethod =
+        String(payload?.paymentMethod || existing.payment_method || 'Pix').trim() || 'Pix';
+
+      if (existing.kind === 'a_receber') {
+        await tx.run(
+          `UPDATE financial_entries
+           SET kind = 'recebido', status = 'pago', paid_at = $1,
+               payment_method = $2, updated_at = $3
+           WHERE id = $4`,
+          [paymentDate, paymentMethod, now, entryId],
+        );
+
+        if (existing.order_id) {
+          const orderRow = await tx.get('SELECT * FROM orders WHERE id = $1', [
+            existing.order_id,
+          ]);
+          if (orderRow) {
+            const newPaid = roundMoney(
+              Number(orderRow.paid_amount || 0) + roundMoney(existing.amount),
+            );
+            const newRemaining = roundMoney(
+              Math.max(0, Number(orderRow.total_amount || 0) - newPaid),
+            );
+            await tx.run(
+              `UPDATE orders
+               SET paid_amount = $1, remaining_amount = $2, updated_at = $3
+               WHERE id = $4`,
+              [newPaid, newRemaining, now, orderRow.id],
+            );
+          }
+        }
+      } else if (existing.kind === 'a_pagar') {
+        if (payload?.reopen) {
+          await tx.run(
+            `UPDATE financial_entries
+             SET status = 'pendente', paid_at = NULL, updated_at = $1
+             WHERE id = $2`,
+            [now, entryId],
+          );
+        } else {
+          await tx.run(
+            `UPDATE financial_entries
+             SET status = 'pago', paid_at = $1, payment_method = $2, updated_at = $3
+             WHERE id = $4`,
+            [paymentDate, paymentMethod, now, entryId],
+          );
+        }
+      }
+
+      const [savedRow, allEntryRows, allOrderRows] = await Promise.all([
+        tx.get('SELECT * FROM financial_entries WHERE id = $1', [entryId]),
+        tx.all('SELECT * FROM financial_entries ORDER BY due_date DESC, created_at DESC'),
+        tx.all('SELECT * FROM orders ORDER BY created_at DESC'),
+      ]);
+
+      return {
+        entry: rowToFinancialEntry(savedRow),
+        entries: allEntryRows.map(rowToFinancialEntry),
+        orders: allOrderRows.map(rowToOrder),
+        backend: this.backend,
+      };
+    });
+  }
+
+  async deleteFinancialEntry(entryId) {
+    return this.driver.transaction(async (tx) => {
+      const res = await tx.run('DELETE FROM financial_entries WHERE id = $1', [
+        entryId,
+      ]);
+      const allRows = await tx.all(
+        'SELECT * FROM financial_entries ORDER BY due_date DESC, created_at DESC',
+      );
+      return {
+        deleted: res.changes > 0,
+        entries: allRows.map(rowToFinancialEntry),
         backend: this.backend,
       };
     });

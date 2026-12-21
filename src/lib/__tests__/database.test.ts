@@ -280,4 +280,144 @@ describe('Banco de dados relacional FluireStore (SQLite + API autenticada)', () 
       await reopened.close();
     }
   });
+
+  test('fluxo completo: aceite de orçamento -> pedido -> recebidos/a receber -> finalização -> contas a pagar', async () => {
+    const dbPath = await makeTempDbPath();
+    const db = await createDatabase({}, { sqlitePath: dbPath, legacyQuotesFile: null });
+    const server = createAppServer(db);
+
+    try {
+      const loginRes = await dispatchRequest<{ token: string }>(
+        server,
+        'POST',
+        '/api/auth/login',
+        { body: { username: 'fluire', password: '240424' } },
+      );
+      const token = loginRes.data.token;
+
+      // 1. Criar orçamento de R$ 200,00
+      const quoteRes = await dispatchRequest<{ quote: { id: string } }>(
+        server,
+        'POST',
+        '/api/quotes',
+        {
+          token,
+          body: {
+            id: 'q-flow-1',
+            number: '2026-101',
+            clientName: 'Carla Dias',
+            clientPhone: '(92) 99888-7777',
+            status: 'pendente',
+            items: [{ id: 'it1', description: 'Kit Foto-Ímã', quantity: 2, unitPrice: 100 }],
+            discount: 0,
+            shipping: 0,
+          },
+        },
+      );
+      expect(quoteRes.status).toBe(201);
+
+      // 2. Aceitar orçamento com entrada de R$ 80,00
+      const acceptRes = await dispatchRequest<{
+        order: { id: string; orderNumber: string; status: string; paidAmount: number; remainingAmount: number };
+        quote: { status: string };
+        entries: Array<{ kind: string; status: string; amount: number }>;
+      }>(server, 'POST', '/api/quotes/q-flow-1/accept', {
+        token,
+        body: {
+          downPaymentAmount: 80,
+          paymentMethod: 'Pix',
+          paymentDate: '2026-12-20',
+          dueDate: '2026-12-27',
+        },
+      });
+      expect(acceptRes.status).toBe(201);
+      expect(acceptRes.data.quote.status).toBe('aprovado');
+      expect(acceptRes.data.order.orderNumber).toBe('PED-2026-001');
+      expect(acceptRes.data.order.status).toBe('em_producao');
+      expect(acceptRes.data.order.paidAmount).toBe(80);
+      expect(acceptRes.data.order.remainingAmount).toBe(120);
+
+      const receivedAfterAccept = acceptRes.data.entries.filter((e) => e.kind === 'recebido');
+      const receivableAfterAccept = acceptRes.data.entries.filter(
+        (e) => e.kind === 'a_receber' && e.status === 'pendente',
+      );
+      expect(receivedAfterAccept).toHaveLength(1);
+      expect(receivedAfterAccept[0].amount).toBe(80);
+      expect(receivableAfterAccept).toHaveLength(1);
+      expect(receivableAfterAccept[0].amount).toBe(120);
+
+      // Aceite duplicado -> 409
+      const dupAccept = await dispatchRequest(
+        server,
+        'POST',
+        '/api/quotes/q-flow-1/accept',
+        { token, body: { downPaymentAmount: 50 } },
+      );
+      expect(dupAccept.status).toBe(409);
+
+      // 3. Finalizar pedido quitando os R$ 120,00 restantes
+      const finishRes = await dispatchRequest<{
+        order: { status: string; paidAmount: number; remainingAmount: number };
+        quotes: Array<{ id: string; status: string }>;
+        entries: Array<{ kind: string; status: string; amount: number }>;
+      }>(server, 'POST', `/api/orders/${acceptRes.data.order.id}/finish`, {
+        token,
+        body: {
+          finalPaymentAmount: 120,
+          paymentMethod: 'Cartão de crédito',
+          paymentDate: '2026-12-24',
+        },
+      });
+      expect(finishRes.status).toBe(200);
+      expect(finishRes.data.order.status).toBe('finalizado');
+      expect(finishRes.data.order.paidAmount).toBe(200);
+      expect(finishRes.data.order.remainingAmount).toBe(0);
+      expect(finishRes.data.quotes.find((q) => q.id === 'q-flow-1')?.status).toBe('concluido');
+
+      const openReceivables = finishRes.data.entries.filter(
+        (e) => e.kind === 'a_receber' && e.status === 'pendente',
+      );
+      expect(openReceivables).toHaveLength(0);
+      const totalReceived = finishRes.data.entries
+        .filter((e) => e.kind === 'recebido')
+        .reduce((acc, e) => acc + e.amount, 0);
+      expect(totalReceived).toBe(200);
+
+      // 4. Criar e liquidar conta a pagar de R$ 50,00
+      const payCreate = await dispatchRequest<{ entry: { id: string; status: string } }>(
+        server,
+        'POST',
+        '/api/finance/entries',
+        {
+          token,
+          body: {
+            kind: 'a_pagar',
+            category: 'Insumos e papéis',
+            description: 'Manta magnética',
+            counterparty: 'Fornecedor ABC',
+            amount: 50,
+            dueDate: '2026-12-30',
+            paymentMethod: 'Pix',
+          },
+        },
+      );
+      expect(payCreate.status).toBe(201);
+      expect(payCreate.data.entry.status).toBe('pendente');
+
+      const paySettle = await dispatchRequest<{ entry: { status: string; paidAt: string | null } }>(
+        server,
+        'POST',
+        `/api/finance/entries/${payCreate.data.entry.id}/settle`,
+        {
+          token,
+          body: { paymentDate: '2026-12-29', paymentMethod: 'Pix' },
+        },
+      );
+      expect(paySettle.status).toBe(200);
+      expect(paySettle.data.entry.status).toBe('pago');
+      expect(paySettle.data.entry.paidAt).toBe('2026-12-29');
+    } finally {
+      await db.close();
+    }
+  });
 });

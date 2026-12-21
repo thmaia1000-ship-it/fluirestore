@@ -9,16 +9,20 @@ import {
   Layers,
   LayoutGrid,
   LogOut,
+  Package,
   Printer,
   Scissors,
   ShieldCheck,
   SquareDashed,
   Upload,
+  Wallet,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AdminPanel } from './components/AdminPanel';
+import { FinanceSection } from './components/FinanceSection';
 import { FluireLogo } from './components/FluireLogo';
 import { LoginPage } from './components/LoginPage';
+import { OrdersSection } from './components/OrdersSection';
 import { PrintSheet } from './components/PrintSheet';
 import { QuoteDocument } from './components/QuoteDocument';
 import { QuotesSection } from './components/QuotesSection';
@@ -26,6 +30,35 @@ import { RetroPhotosSection } from './components/RetroPhotosSection';
 import { RetroPrintSheets } from './components/RetroPrintSheets';
 import { SheetPreview } from './components/SheetPreview';
 import { SlotEditorPanel } from './components/SlotEditorPanel';
+import {
+  acceptQuoteLocally,
+  finishOrderLocally,
+  loadFinancialEntries,
+  loadOrders,
+  roundMoney,
+  saveFinancialEntries,
+  saveOrders,
+  settleFinancialEntryLocally,
+  type AcceptQuoteInput,
+  type CreateFinancialEntryInput,
+  type FinancialEntry,
+  type FinishOrderInput,
+  type Order,
+  type OrderStatus,
+  type SettleFinancialEntryInput,
+} from './lib/finance';
+import {
+  acceptQuoteOnServer,
+  createFinancialEntryOnServer,
+  deleteFinancialEntryOnServer,
+  deleteOrderOnServer,
+  fetchFinancialEntries,
+  fetchOrders,
+  finishOrderOnServer,
+  settleFinancialEntryOnServer,
+  updateFinancialEntryOnServer,
+  updateOrderStatusOnServer,
+} from './lib/financeApi';
 import type { RetroPhotoItem } from './lib/retroFormats';
 import { ApiError, type DatabaseBackend } from './lib/apiClient';
 import {
@@ -66,6 +99,8 @@ import {
   type QuoteStorageMode,
 } from './lib/quoteApi';
 import {
+  createQuoteId,
+  getTodayIsoDate,
   loadCustomLogo,
   loadQuotes,
   saveCustomLogo,
@@ -110,9 +145,9 @@ export function App() {
   const [currentSession, setCurrentSession] = useState<AuthSession | null>(() =>
     loadAuthSession(),
   );
-  const [activeTab, setActiveTab] = useState<'producao' | 'orcamentos' | 'admin'>(
-    'producao',
-  );
+  const [activeTab, setActiveTab] = useState<
+    'producao' | 'orcamentos' | 'pedidos' | 'financeiro' | 'admin'
+  >('producao');
   const [productionSubTab, setProductionSubTab] = useState<'moldes' | 'fotinhas-retro'>(
     'moldes',
   );
@@ -120,9 +155,14 @@ export function App() {
   const [retroPhotos, setRetroPhotos] = useState<RetroPhotoItem[]>([]);
   const [retroShowCutGuide, setRetroShowCutGuide] = useState<boolean>(true);
   const [quotes, setQuotes] = useState<Quote[]>(() => loadQuotes());
+  const [orders, setOrders] = useState<Order[]>(() => loadOrders());
+  const [financialEntries, setFinancialEntries] = useState<FinancialEntry[]>(() =>
+    loadFinancialEntries(),
+  );
   const [quoteStorageMode, setQuoteStorageMode] =
     useState<QuoteStorageMode>('local');
   const [isSyncingQuotes, setIsSyncingQuotes] = useState<boolean>(false);
+  const [isSyncingFinance, setIsSyncingFinance] = useState<boolean>(false);
   const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string | null>(() =>
     loadCustomLogo(),
   );
@@ -661,6 +701,33 @@ export function App() {
 
   const quotesRef = useRef(quotes);
   quotesRef.current = quotes;
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
+  const financialEntriesRef = useRef(financialEntries);
+  financialEntriesRef.current = financialEntries;
+
+  const refreshOrdersAndFinance = async () => {
+    setIsSyncingFinance(true);
+    try {
+      const [ordersRes, financeRes] = await Promise.all([
+        fetchOrders(),
+        fetchFinancialEntries(),
+      ]);
+      setOrders(ordersRes.orders);
+      saveOrders(ordersRes.orders);
+      setFinancialEntries(financeRes.entries);
+      saveFinancialEntries(financeRes.entries);
+      setQuoteStorageMode(ordersRes.backend);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleLogout();
+        return;
+      }
+      setQuoteStorageMode('local');
+    } finally {
+      setIsSyncingFinance(false);
+    }
+  };
 
   const refreshQuotesFromServer = async (syncLocalFirst = false) => {
     setIsSyncingQuotes(true);
@@ -697,10 +764,11 @@ export function App() {
     })();
   }, []);
 
-  // Load authenticated data (quotes, admin users & reset requests) from database
+  // Load authenticated data (quotes, orders, finance, admin users & reset requests) from database
   useEffect(() => {
     if (!currentSession) return;
     void refreshQuotesFromServer(true);
+    void refreshOrdersAndFinance();
 
     if (currentSession.role === 'admin') {
       void (async () => {
@@ -807,7 +875,295 @@ export function App() {
     });
   };
 
+  const handleAcceptQuote = async (
+    quote: Quote,
+    input: AcceptQuoteInput,
+  ): Promise<{ ok: true; order: Order } | { ok: false; error: string }> => {
+    try {
+      const res = await acceptQuoteOnServer(quote.id, input);
+      setQuotes(res.quotes);
+      saveQuotes(res.quotes);
+      setOrders(res.orders);
+      saveOrders(res.orders);
+      setFinancialEntries(res.entries);
+      saveFinancialEntries(res.entries);
+      setQuoteStorageMode(res.backend);
+      return { ok: true, order: res.order };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) {
+          handleLogout();
+        }
+        return { ok: false, error: err.message };
+      }
+      const localRes = acceptQuoteLocally(
+        quote,
+        input,
+        ordersRef.current,
+        financialEntriesRef.current,
+        quotesRef.current,
+      );
+      if (!localRes.ok) {
+        return localRes;
+      }
+      setQuotes(localRes.quotes);
+      saveQuotes(localRes.quotes);
+      setOrders(localRes.orders);
+      saveOrders(localRes.orders);
+      setFinancialEntries(localRes.entries);
+      saveFinancialEntries(localRes.entries);
+      setQuoteStorageMode('local');
+      return { ok: true, order: localRes.order };
+    }
+  };
+
+  const handleUpdateOrderStatus = async (
+    orderId: string,
+    status: OrderStatus,
+  ): Promise<{ ok: true; order: Order } | { ok: false; error: string }> => {
+    try {
+      const res = await updateOrderStatusOnServer(orderId, status);
+      setOrders(res.orders);
+      saveOrders(res.orders);
+      setQuoteStorageMode(res.backend);
+      return { ok: true, order: res.order };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) handleLogout();
+        return { ok: false, error: err.message };
+      }
+      const existing = ordersRef.current.find((o) => o.id === orderId);
+      if (!existing) return { ok: false, error: 'Pedido não encontrado.' };
+      const now = new Date().toISOString();
+      const updated: Order = {
+        ...existing,
+        status,
+        finishedAt: status === 'finalizado' ? existing.finishedAt || now : null,
+        updatedAt: now,
+      };
+      const next = ordersRef.current.map((o) => (o.id === orderId ? updated : o));
+      setOrders(next);
+      saveOrders(next);
+      setQuoteStorageMode('local');
+      return { ok: true, order: updated };
+    }
+  };
+
+  const handleFinishOrder = async (
+    order: Order,
+    input: FinishOrderInput,
+  ): Promise<{ ok: true; order: Order } | { ok: false; error: string }> => {
+    try {
+      const res = await finishOrderOnServer(order.id, input);
+      setOrders(res.orders);
+      saveOrders(res.orders);
+      setQuotes(res.quotes);
+      saveQuotes(res.quotes);
+      setFinancialEntries(res.entries);
+      saveFinancialEntries(res.entries);
+      setQuoteStorageMode(res.backend);
+      return { ok: true, order: res.order };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) handleLogout();
+        return { ok: false, error: err.message };
+      }
+      const localRes = finishOrderLocally(
+        order,
+        input,
+        ordersRef.current,
+        financialEntriesRef.current,
+        quotesRef.current,
+      );
+      if (!localRes.ok) return localRes;
+      setOrders(localRes.orders);
+      saveOrders(localRes.orders);
+      setQuotes(localRes.quotes);
+      saveQuotes(localRes.quotes);
+      setFinancialEntries(localRes.entries);
+      saveFinancialEntries(localRes.entries);
+      setQuoteStorageMode('local');
+      return { ok: true, order: localRes.order };
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string): Promise<void> => {
+    try {
+      const res = await deleteOrderOnServer(orderId);
+      setOrders(res.orders);
+      saveOrders(res.orders);
+      setFinancialEntries(res.entries);
+      saveFinancialEntries(res.entries);
+      setQuoteStorageMode(res.backend);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleLogout();
+        return;
+      }
+      const nextOrders = ordersRef.current.filter((o) => o.id !== orderId);
+      const nextEntries = financialEntriesRef.current.filter(
+        (e) => !(e.orderId === orderId && e.kind === 'a_receber' && e.status === 'pendente'),
+      );
+      setOrders(nextOrders);
+      saveOrders(nextOrders);
+      setFinancialEntries(nextEntries);
+      saveFinancialEntries(nextEntries);
+      setQuoteStorageMode('local');
+    }
+  };
+
+  const handleCreateFinancialEntry = async (
+    input: CreateFinancialEntryInput,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    try {
+      const res = await createFinancialEntryOnServer(input);
+      setFinancialEntries(res.entries);
+      saveFinancialEntries(res.entries);
+      setQuoteStorageMode(res.backend);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) handleLogout();
+        return { ok: false, error: err.message };
+      }
+      const now = new Date().toISOString();
+      const dueDate = input.dueDate || getTodayIsoDate();
+      const status =
+        input.kind === 'recebido'
+          ? 'pago'
+          : input.kind === 'a_receber'
+            ? 'pendente'
+            : input.status === 'pago'
+              ? 'pago'
+              : 'pendente';
+      const entry: FinancialEntry = {
+        id: createQuoteId('fin'),
+        kind: input.kind,
+        status,
+        category: input.category,
+        description: input.description,
+        counterparty: input.counterparty,
+        amount: roundMoney(input.amount),
+        dueDate,
+        paidAt: status === 'pago' ? input.paidAt || dueDate : null,
+        paymentMethod: input.paymentMethod,
+        orderId: null,
+        quoteId: null,
+        quoteNumber: '',
+        notes: input.notes || '',
+        createdAt: now,
+        updatedAt: now,
+      };
+      const next = [entry, ...financialEntriesRef.current];
+      setFinancialEntries(next);
+      saveFinancialEntries(next);
+      setQuoteStorageMode('local');
+      return { ok: true };
+    }
+  };
+
+  const handleUpdateFinancialEntry = async (
+    entryId: string,
+    input: Partial<CreateFinancialEntryInput>,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    try {
+      const res = await updateFinancialEntryOnServer(entryId, input);
+      setFinancialEntries(res.entries);
+      saveFinancialEntries(res.entries);
+      setQuoteStorageMode(res.backend);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) handleLogout();
+        return { ok: false, error: err.message };
+      }
+      const now = new Date().toISOString();
+      const next = financialEntriesRef.current.map((e) => {
+        if (e.id !== entryId) return e;
+        const kind = input.kind ?? e.kind;
+        const status =
+          kind === 'recebido'
+            ? 'pago'
+            : kind === 'a_receber'
+              ? 'pendente'
+              : (input.status ?? e.status);
+        const dueDate = input.dueDate ?? e.dueDate;
+        return {
+          ...e,
+          kind,
+          status,
+          category: input.category ?? e.category,
+          description: input.description ?? e.description,
+          counterparty: input.counterparty ?? e.counterparty,
+          amount: input.amount !== undefined ? roundMoney(input.amount) : e.amount,
+          dueDate,
+          paidAt: status === 'pago' ? input.paidAt || e.paidAt || dueDate : null,
+          paymentMethod: input.paymentMethod ?? e.paymentMethod,
+          notes: input.notes ?? e.notes,
+          updatedAt: now,
+        };
+      });
+      setFinancialEntries(next);
+      saveFinancialEntries(next);
+      setQuoteStorageMode('local');
+      return { ok: true };
+    }
+  };
+
+  const handleSettleFinancialEntry = async (
+    entryId: string,
+    payload: SettleFinancialEntryInput,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    try {
+      const res = await settleFinancialEntryOnServer(entryId, payload);
+      setFinancialEntries(res.entries);
+      saveFinancialEntries(res.entries);
+      setOrders(res.orders);
+      saveOrders(res.orders);
+      setQuoteStorageMode(res.backend);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) handleLogout();
+        return { ok: false, error: err.message };
+      }
+      const localRes = settleFinancialEntryLocally(
+        entryId,
+        payload,
+        financialEntriesRef.current,
+        ordersRef.current,
+      );
+      setFinancialEntries(localRes.entries);
+      saveFinancialEntries(localRes.entries);
+      setOrders(localRes.orders);
+      saveOrders(localRes.orders);
+      setQuoteStorageMode('local');
+      return { ok: true };
+    }
+  };
+
+  const handleDeleteFinancialEntry = async (entryId: string): Promise<void> => {
+    try {
+      const res = await deleteFinancialEntryOnServer(entryId);
+      setFinancialEntries(res.entries);
+      saveFinancialEntries(res.entries);
+      setQuoteStorageMode(res.backend);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleLogout();
+        return;
+      }
+      const next = financialEntriesRef.current.filter((e) => e.id !== entryId);
+      setFinancialEntries(next);
+      saveFinancialEntries(next);
+      setQuoteStorageMode('local');
+    }
+  };
+
   const pendingQuotesCount = quotes.filter((q) => q.status === 'pendente').length;
+  const activeOrdersCount = orders.filter(
+    (o) => o.status === 'em_producao' || o.status === 'pronto',
+  ).length;
   const pendingResetsCount = resetRequests.filter(
     (r) => r.status === 'pendente',
   ).length;
@@ -871,7 +1227,11 @@ export function App() {
                         : `PRODUÇÃO · MOLDES A4 (${PAGE_WIDTH_MM} × ${PAGE_HEIGHT_MM} MM · ${SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} × ${SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} MM)`
                       : activeTab === 'orcamentos'
                         ? 'ORÇAMENTOS PERSONALIZADOS'
-                        : 'PAINEL ADMINISTRATIVO'
+                        : activeTab === 'pedidos'
+                          ? 'PEDIDOS E PRODUÇÃO'
+                          : activeTab === 'financeiro'
+                            ? 'CONTROLE FINANCEIRO · RECEBIDOS, A RECEBER E A PAGAR'
+                            : 'PAINEL ADMINISTRATIVO'
                   }
                 />
               </div>
@@ -987,6 +1347,41 @@ export function App() {
                         {pendingQuotesCount}
                       </span>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('pedidos');
+                      setProductionMenuOpen(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                      activeTab === 'pedidos'
+                        ? 'bg-white text-[#b86b77] shadow-2xs ring-1 ring-[#ebe0d7]'
+                        : 'text-[#7c6660] hover:text-[#3a2e2b]'
+                    }`}
+                  >
+                    <Package className="h-3.5 w-3.5" />
+                    Pedidos
+                    {activeOrdersCount > 0 && (
+                      <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#eef4f8] px-1 text-[10px] font-bold text-[#3f6b84] ring-1 ring-[#c8dbe7]">
+                        {activeOrdersCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('financeiro');
+                      setProductionMenuOpen(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                      activeTab === 'financeiro'
+                        ? 'bg-white text-[#b86b77] shadow-2xs ring-1 ring-[#ebe0d7]'
+                        : 'text-[#7c6660] hover:text-[#3a2e2b]'
+                    }`}
+                  >
+                    <Wallet className="h-3.5 w-3.5" />
+                    Financeiro
                   </button>
                   {currentSession.role === 'admin' && (
                     <button
@@ -1118,15 +1513,40 @@ export function App() {
           ) : activeTab === 'orcamentos' ? (
             <QuotesSection
               quotes={quotes}
+              orders={orders}
               customLogoDataUrl={customLogoDataUrl}
               storageMode={quoteStorageMode}
               isSyncing={isSyncingQuotes}
               onRefreshQuotes={() => refreshQuotesFromServer(false)}
               onReserveNumber={handleReserveQuoteNumber}
               onSaveQuote={handleSaveQuote}
+              onAcceptQuote={handleAcceptQuote}
               onDeleteQuote={handleDeleteQuote}
               onChangeCustomLogo={handleChangeCustomLogo}
               onActivePrintQuoteChange={setActivePrintQuote}
+              onNavigateToOrders={() => setActiveTab('pedidos')}
+            />
+          ) : activeTab === 'pedidos' ? (
+            <OrdersSection
+              orders={orders}
+              storageMode={quoteStorageMode}
+              isSyncing={isSyncingFinance}
+              onRefresh={refreshOrdersAndFinance}
+              onUpdateStatus={handleUpdateOrderStatus}
+              onFinishOrder={handleFinishOrder}
+              onDeleteOrder={handleDeleteOrder}
+              onNavigateToFinance={() => setActiveTab('financeiro')}
+            />
+          ) : activeTab === 'financeiro' ? (
+            <FinanceSection
+              entries={financialEntries}
+              storageMode={quoteStorageMode}
+              isSyncing={isSyncingFinance}
+              onRefresh={refreshOrdersAndFinance}
+              onCreateEntry={handleCreateFinancialEntry}
+              onUpdateEntry={handleUpdateFinancialEntry}
+              onSettleEntry={handleSettleFinancialEntry}
+              onDeleteEntry={handleDeleteFinancialEntry}
             />
           ) : productionSubTab === 'fotinhas-retro' ? (
             <RetroPhotosSection
