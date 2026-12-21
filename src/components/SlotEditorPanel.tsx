@@ -205,7 +205,7 @@ export const SlotEditorPanel: React.FC<SlotEditorPanelProps> = ({
         <label className="flex cursor-pointer items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-[#42332f]">
             <Type className="h-3.5 w-3.5 text-[#3a2e2b]" />
-            Tarja inferior (texto branco)
+            Tarja inferior (texto preto)
           </span>
           <input
             type="checkbox"
@@ -243,7 +243,7 @@ export const SlotEditorPanel: React.FC<SlotEditorPanelProps> = ({
               )}
             </div>
             <div className="flex items-center justify-between text-[10px] text-[#8f756d]">
-              <span>Fundo preto fora da área 5 × 5 cm</span>
+              <span>Fundo branco fora da área 5 × 5 cm</span>
               <span className="tabular-nums">
                 {(photo.stripText ?? '').length}/{BOTTOM_STRIP_MAX_LENGTH}
               </span>

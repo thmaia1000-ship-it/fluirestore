@@ -147,7 +147,7 @@ function PhotoLayer({ photo, mode, pxPerMm }: PhotoLayerProps) {
         />
       </div>
 
-      {/* Camada 3: tarja preta inferior fora da zona 5 × 5 cm */}
+      {/* Camada 3: tarja branca inferior fora da zona 5 × 5 cm */}
       {stripText && (
         <div
           data-testid="slot-bottom-strip"
@@ -157,7 +157,7 @@ function PhotoLayer({ photo, mode, pxPerMm }: PhotoLayerProps) {
             width: '100%',
             top: `${(BOTTOM_STRIP_Y_MM / SLOT_HEIGHT_MM) * 100}%`,
             height: `${(BOTTOM_STRIP_HEIGHT_MM / SLOT_HEIGHT_MM) * 100}%`,
-            backgroundColor: '#000000',
+            backgroundColor: '#ffffff',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -167,7 +167,7 @@ function PhotoLayer({ photo, mode, pxPerMm }: PhotoLayerProps) {
           <span
             style={{
               width: `${(BOTTOM_STRIP_TEXT_WIDTH_MM / SLOT_WIDTH_MM) * 100}%`,
-              color: '#ffffff',
+              color: '#000000',
               fontWeight: 600,
               lineHeight: 1,
               letterSpacing: '0.02em',

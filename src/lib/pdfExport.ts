@@ -150,7 +150,7 @@ export async function renderSlotToCanvas(photo: SlotPhoto): Promise<HTMLCanvasEl
   ctx.drawImage(img, -fgW / 2, -fgH / 2, fgW, fgH);
   ctx.restore();
 
-  // Camada 3: tarja preta inferior fora da zona 5 × 5 cm com texto branco
+  // Camada 3: tarja branca inferior fora da zona 5 × 5 cm com texto preto
   const stripText = getVisibleBottomStripText(photo);
   if (stripText) {
     ctx.save();
@@ -159,13 +159,13 @@ export async function renderSlotToCanvas(photo: SlotPhoto): Promise<HTMLCanvasEl
     }
     const stripY = BOTTOM_STRIP_Y_MM * pxPerMm;
     const stripH = canvas.height - stripY;
-    ctx.fillStyle = '#000000';
+    ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, stripY, canvas.width, stripH);
 
     const maxWidthPx = BOTTOM_STRIP_TEXT_WIDTH_MM * 0.94 * pxPerMm;
     const minFontPx = Math.max(6, Math.round(1.3 * pxPerMm));
     let fontSizePx = Math.max(8, Math.round(getBottomStripFontSizeMm(stripText) * pxPerMm));
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = '#000000';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `600 ${fontSizePx}px "Plus Jakarta Sans", Arial, sans-serif`;

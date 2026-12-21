@@ -1776,7 +1776,7 @@ export function App() {
                             Tarja inferior com texto
                           </span>
                           <span className="mt-0.5 block text-[11px] leading-snug text-[#7c6660]">
-                            Faixa preta com fonte branca na parte de baixo, fora da área 5 × 5 cm.
+                            Faixa branca com fonte preta na parte de baixo, fora da área 5 × 5 cm.
                           </span>
                         </div>
                       </div>
