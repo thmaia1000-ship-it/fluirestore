@@ -14,6 +14,7 @@ import {
   Scissors,
   ShieldCheck,
   SquareDashed,
+  Type,
   Upload,
   Wallet,
 } from 'lucide-react';
@@ -119,6 +120,7 @@ import {
   type SlotPhoto,
 } from './lib/imageLoader';
 import {
+  BOTTOM_STRIP_MAX_LENGTH,
   GRID_HEIGHT_MM,
   GRID_WIDTH_MM,
   GUIDE_SIZE_MM,
@@ -174,6 +176,8 @@ export function App() {
   const [swapSourceIndex, setSwapSourceIndex] = useState<number | null>(null);
   const [showGuide5x5, setShowGuide5x5] = useState<boolean>(true);
   const [showCutOutline, setShowCutOutline] = useState<boolean>(false);
+  const [stripEnabledDefault, setStripEnabledDefault] = useState<boolean>(false);
+  const [defaultStripText, setDefaultStripText] = useState<string>('FluireStore');
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [notice, setNotice] = useState<NoticeState | null>(null);
 
@@ -255,7 +259,10 @@ export function App() {
     const loaded = await Promise.all(
       toProcess.map(async (file) => {
         try {
-          return await loadSlotPhotoFromFile(file);
+          return await loadSlotPhotoFromFile(file, {
+            stripEnabled: stripEnabledDefault,
+            stripText: defaultStripText,
+          });
         } catch {
           return null;
         }
@@ -330,14 +337,20 @@ export function App() {
     }
 
     try {
-      const primaryPhoto = await loadSlotPhotoFromFile(validFiles[0]);
+      const primaryPhoto = await loadSlotPhotoFromFile(validFiles[0], {
+        stripEnabled: stripEnabledDefault,
+        stripText: defaultStripText,
+      });
       const extraFiles = validFiles.slice(1);
 
       const extraLoaded = (
         await Promise.all(
           extraFiles.map(async (f) => {
             try {
-              return await loadSlotPhotoFromFile(f);
+              return await loadSlotPhotoFromFile(f, {
+                stripEnabled: stripEnabledDefault,
+                stripText: defaultStripText,
+              });
             } catch {
               return null;
             }
@@ -452,6 +465,89 @@ export function App() {
 
   const handleResetTransform = (index: number) => {
     handleChangeTransform(index, { ...DEFAULT_CROP_TRANSFORM });
+  };
+
+  const handleToggleGlobalStrip = (enabled: boolean) => {
+    setStripEnabledDefault(enabled);
+    setSlots((prev) =>
+      prev.map((item) => {
+        if (!item) return null;
+        return {
+          ...item,
+          stripEnabled: enabled,
+          stripText:
+            enabled && !(item.stripText ?? '').trim()
+              ? defaultStripText
+              : item.stripText ?? '',
+        };
+      }),
+    );
+  };
+
+  const handleChangeDefaultStripText = (nextText: string) => {
+    const previousText = defaultStripText;
+    setDefaultStripText(nextText);
+    setSlots((prev) =>
+      prev.map((item) => {
+        if (!item || !item.stripEnabled) return item;
+        const current = item.stripText ?? '';
+        if (current === '' || current === previousText) {
+          return { ...item, stripText: nextText };
+        }
+        return item;
+      }),
+    );
+  };
+
+  const handleApplyStripToAll = () => {
+    setStripEnabledDefault(true);
+    setSlots((prev) =>
+      prev.map((item) =>
+        item ? { ...item, stripEnabled: true, stripText: defaultStripText } : null,
+      ),
+    );
+    setNotice({
+      type: 'success',
+      text: 'Tarja inferior aplicada a todos os moldes preenchidos.',
+    });
+  };
+
+  const handleClearStripAll = () => {
+    setStripEnabledDefault(false);
+    setSlots((prev) =>
+      prev.map((item) =>
+        item ? { ...item, stripEnabled: false, stripText: '' } : null,
+      ),
+    );
+    setNotice({
+      type: 'info',
+      text: 'Tarja inferior removida de todos os moldes.',
+    });
+  };
+
+  const handleChangeSlotStrip = (
+    index: number,
+    patch: { stripEnabled?: boolean; stripText?: string },
+  ) => {
+    setSlots((prev) => {
+      const photo = prev[index];
+      if (!photo) return prev;
+      const nextEnabled =
+        patch.stripEnabled !== undefined ? patch.stripEnabled : Boolean(photo.stripEnabled);
+      const nextText =
+        patch.stripText !== undefined
+          ? patch.stripText
+          : nextEnabled && !(photo.stripText ?? '').trim()
+            ? defaultStripText
+            : photo.stripText ?? '';
+      const next = [...prev];
+      next[index] = {
+        ...photo,
+        stripEnabled: nextEnabled,
+        stripText: nextText,
+      };
+      return next;
+    });
   };
 
   const handleDuplicatePhoto = (index: number) => {
@@ -1670,6 +1766,60 @@ export function App() {
                       className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#7e9a8b]"
                     />
                   </label>
+
+                  <div className="space-y-2.5 rounded-xl border border-[#f2e9e2] bg-[#fcfaf8] p-3">
+                    <label className="flex cursor-pointer items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <Type className="mt-0.5 h-4 w-4 shrink-0 text-[#3a2e2b]" />
+                        <div>
+                          <span className="block text-xs font-semibold text-[#42332f]">
+                            Tarja inferior com texto
+                          </span>
+                          <span className="mt-0.5 block text-[11px] leading-snug text-[#7c6660]">
+                            Faixa preta com fonte branca na parte de baixo, fora da área 5 × 5 cm.
+                          </span>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={stripEnabledDefault}
+                        onChange={(e) => handleToggleGlobalStrip(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#3a2e2b]"
+                      />
+                    </label>
+
+                    {stripEnabledDefault && (
+                      <div className="space-y-2 pt-1">
+                        <input
+                          type="text"
+                          maxLength={BOTTOM_STRIP_MAX_LENGTH}
+                          value={defaultStripText}
+                          onChange={(e) => handleChangeDefaultStripText(e.target.value)}
+                          placeholder="Digite o texto da tarja (ex.: @fluirestore)"
+                          aria-label="Texto padrão da tarja inferior"
+                          className="w-full rounded-lg border border-[#e4d7ce] bg-white px-2.5 py-1.5 text-xs text-[#3a2e2b] outline-none focus:border-[#3a2e2b]"
+                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleApplyStripToAll}
+                            disabled={filledCount === 0}
+                            className="flex-1 rounded-lg bg-[#3a2e2b] px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#2a201e] disabled:opacity-45"
+                          >
+                            Aplicar em todos
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleClearStripAll}
+                            disabled={filledCount === 0}
+                            className="flex-1 rounded-lg border border-[#e4d7ce] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#6c554f] transition hover:bg-[#f4ece6] disabled:opacity-45"
+                          >
+                            Remover de todos
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {filledCount > 0 && (
@@ -1693,6 +1843,7 @@ export function App() {
                   selectedIndex !== null && swapSourceIndex === selectedIndex
                 }
                 onChangeTransform={handleChangeTransform}
+                onChangeStrip={handleChangeSlotStrip}
                 onResetTransform={handleResetTransform}
                 onReplacePhoto={openSingleSlotPicker}
                 onDuplicatePhoto={handleDuplicatePhoto}

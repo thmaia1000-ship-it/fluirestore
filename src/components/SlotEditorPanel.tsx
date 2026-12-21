@@ -8,6 +8,8 @@ import {
   RotateCw,
   SlidersHorizontal,
   Trash2,
+  Type,
+  X,
 } from 'lucide-react';
 import React from 'react';
 import {
@@ -16,6 +18,7 @@ import {
   type CropTransform,
 } from '../lib/cropMath';
 import type { SlotPhoto } from '../lib/imageLoader';
+import { BOTTOM_STRIP_MAX_LENGTH } from '../lib/layout';
 
 export interface SlotEditorPanelProps {
   selectedIndex: number | null;
@@ -23,6 +26,10 @@ export interface SlotEditorPanelProps {
   hasEmptySlots: boolean;
   isSwapActive: boolean;
   onChangeTransform: (index: number, transform: CropTransform) => void;
+  onChangeStrip: (
+    index: number,
+    patch: { stripEnabled?: boolean; stripText?: string },
+  ) => void;
   onResetTransform: (index: number) => void;
   onReplacePhoto: (index: number) => void;
   onDuplicatePhoto: (index: number) => void;
@@ -42,6 +49,7 @@ export const SlotEditorPanel: React.FC<SlotEditorPanelProps> = ({
   hasEmptySlots,
   isSwapActive,
   onChangeTransform,
+  onChangeStrip,
   onResetTransform,
   onReplacePhoto,
   onDuplicatePhoto,
@@ -191,6 +199,58 @@ export const SlotEditorPanel: React.FC<SlotEditorPanelProps> = ({
         Dica: arraste a foto no molde para reposicionar e use a roda do mouse,
         pinça ou os botões − / + no próprio quadro para ajustar o zoom.
       </p>
+
+      {/* Bottom black strip (tarja) control */}
+      <div className="mt-4 space-y-2.5 rounded-xl border border-[#f2e9e2] bg-[#fcfaf8] p-3">
+        <label className="flex cursor-pointer items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-xs font-semibold text-[#42332f]">
+            <Type className="h-3.5 w-3.5 text-[#3a2e2b]" />
+            Tarja inferior (texto branco)
+          </span>
+          <input
+            type="checkbox"
+            checked={Boolean(photo.stripEnabled)}
+            onChange={(e) =>
+              onChangeStrip(selectedIndex, { stripEnabled: e.target.checked })
+            }
+            className="h-4 w-4 cursor-pointer accent-[#3a2e2b]"
+          />
+        </label>
+
+        {photo.stripEnabled && (
+          <div className="space-y-1.5">
+            <div className="relative flex items-center">
+              <input
+                type="text"
+                maxLength={BOTTOM_STRIP_MAX_LENGTH}
+                value={photo.stripText ?? ''}
+                onChange={(e) =>
+                  onChangeStrip(selectedIndex, { stripText: e.target.value })
+                }
+                placeholder="Ex.: @fluirestore · 20/12/2026"
+                aria-label={`Texto da tarja do molde ${selectedIndex + 1}`}
+                className="w-full rounded-lg border border-[#e4d7ce] bg-white py-1.5 pl-2.5 pr-7 text-xs text-[#3a2e2b] outline-none focus:border-[#3a2e2b]"
+              />
+              {(photo.stripText ?? '').length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Limpar texto da tarja"
+                  onClick={() => onChangeStrip(selectedIndex, { stripText: '' })}
+                  className="absolute right-1.5 rounded p-0.5 text-[#8f756d] transition hover:bg-[#f3e9e3] hover:text-[#3a2e2b]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-[#8f756d]">
+              <span>Fundo preto fora da área 5 × 5 cm</span>
+              <span className="tabular-nums">
+                {(photo.stripText ?? '').length}/{BOTTOM_STRIP_MAX_LENGTH}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Slot actions */}
       <div className="mt-4 grid grid-cols-2 gap-2">

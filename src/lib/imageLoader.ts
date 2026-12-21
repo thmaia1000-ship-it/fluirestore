@@ -8,6 +8,13 @@ export interface SlotPhoto {
   naturalWidth: number;
   naturalHeight: number;
   transform: CropTransform;
+  stripEnabled?: boolean;
+  stripText?: string;
+}
+
+export interface SlotPhotoDefaults {
+  stripEnabled?: boolean;
+  stripText?: string;
 }
 
 const ACCEPTED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -43,7 +50,10 @@ function readImageDimensions(objectUrl: string): Promise<{ width: number; height
 }
 
 /** Loads a local JPG, PNG, or WebP file in-browser without uploading externally. */
-export async function loadSlotPhotoFromFile(file: File): Promise<SlotPhoto> {
+export async function loadSlotPhotoFromFile(
+  file: File,
+  defaults?: SlotPhotoDefaults,
+): Promise<SlotPhoto> {
   if (!isAcceptedImageFile(file)) {
     throw new Error(`Formato não suportado (${file.name}). Use JPG, PNG ou WebP.`);
   }
@@ -58,6 +68,8 @@ export async function loadSlotPhotoFromFile(file: File): Promise<SlotPhoto> {
       naturalWidth: width,
       naturalHeight: height,
       transform: { ...DEFAULT_CROP_TRANSFORM },
+      stripEnabled: Boolean(defaults?.stripEnabled),
+      stripText: defaults?.stripText ?? '',
     };
   } catch (err) {
     URL.revokeObjectURL(objectUrl);
@@ -75,5 +87,7 @@ export function cloneSlotPhoto(photo: SlotPhoto): SlotPhoto {
     naturalWidth: photo.naturalWidth,
     naturalHeight: photo.naturalHeight,
     transform: { ...photo.transform },
+    stripEnabled: Boolean(photo.stripEnabled),
+    stripText: photo.stripText ?? '',
   };
 }

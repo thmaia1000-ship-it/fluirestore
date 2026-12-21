@@ -22,6 +22,30 @@ export const GUIDE_SIZE_MM = 50; // 5 x 5 cm
 export const GUIDE_INSET_X_MM = (SLOT_WIDTH_MM - GUIDE_SIZE_MM) / 2; // 5.05 mm
 export const GUIDE_INSET_Y_MM = (SLOT_HEIGHT_MM - GUIDE_SIZE_MM) / 2; // 5.05 mm
 
+export const BOTTOM_STRIP_Y_MM = GUIDE_INSET_Y_MM + GUIDE_SIZE_MM; // 55.05 mm
+export const BOTTOM_STRIP_HEIGHT_MM = Number((SLOT_HEIGHT_MM - BOTTOM_STRIP_Y_MM).toFixed(4)); // 5.05 mm
+export const BOTTOM_STRIP_TEXT_X_MM = GUIDE_INSET_X_MM; // 5.05 mm (clears 7.5 mm corner radius)
+export const BOTTOM_STRIP_TEXT_WIDTH_MM = GUIDE_SIZE_MM; // 50 mm
+export const BOTTOM_STRIP_MAX_LENGTH = 50;
+
+export function getBottomStripFontSizeMm(text: string): number {
+  const charCount = Math.max(1, text.trim().length);
+  const usableWidthMm = BOTTOM_STRIP_TEXT_WIDTH_MM * 0.92; // 46 mm
+  const base = 2.5;
+  const scaled = usableWidthMm / (charCount * 0.56);
+  const clamped = Math.max(1.55, Math.min(base, scaled));
+  return Number(clamped.toFixed(2));
+}
+
+export function getVisibleBottomStripText(photo: {
+  stripEnabled?: boolean;
+  stripText?: string;
+}): string | null {
+  if (!photo.stripEnabled) return null;
+  const trimmed = (photo.stripText ?? '').trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export const CUT_OUTLINE_MM = 0.2;
 export const CUT_OUTLINE_INSET_MM = CUT_OUTLINE_MM / 2; // 0.1 mm inset keeps outer bounds 60.1 x 60.1 mm
 

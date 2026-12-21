@@ -7,9 +7,14 @@ import {
 import type { SlotPhoto } from './imageLoader';
 import {
   ALL_SLOT_RECTS,
+  BOTTOM_STRIP_HEIGHT_MM,
+  BOTTOM_STRIP_TEXT_WIDTH_MM,
+  BOTTOM_STRIP_Y_MM,
   CORNER_RADIUS_MM,
   CUT_OUTLINE_INSET_MM,
   CUT_OUTLINE_MM,
+  getBottomStripFontSizeMm,
+  getVisibleBottomStripText,
   GUIDE_INSET_X_MM,
   GUIDE_INSET_Y_MM,
   GUIDE_SIZE_MM,
@@ -144,6 +149,40 @@ export async function renderSlotToCanvas(photo: SlotPhoto): Promise<HTMLCanvasEl
   const fgH = fgMetrics.drawHeightMm * pxPerMm;
   ctx.drawImage(img, -fgW / 2, -fgH / 2, fgW, fgH);
   ctx.restore();
+
+  // Camada 3: tarja preta inferior fora da zona 5 × 5 cm com texto branco
+  const stripText = getVisibleBottomStripText(photo);
+  if (stripText) {
+    ctx.save();
+    if ('filter' in ctx) {
+      ctx.filter = 'none';
+    }
+    const stripY = BOTTOM_STRIP_Y_MM * pxPerMm;
+    const stripH = canvas.height - stripY;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, stripY, canvas.width, stripH);
+
+    const maxWidthPx = BOTTOM_STRIP_TEXT_WIDTH_MM * 0.94 * pxPerMm;
+    const minFontPx = Math.max(6, Math.round(1.3 * pxPerMm));
+    let fontSizePx = Math.max(8, Math.round(getBottomStripFontSizeMm(stripText) * pxPerMm));
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `600 ${fontSizePx}px "Plus Jakarta Sans", Arial, sans-serif`;
+
+    const measuredWidth = ctx.measureText(stripText).width;
+    if (measuredWidth > maxWidthPx && measuredWidth > 0) {
+      fontSizePx = Math.max(
+        minFontPx,
+        Math.floor(fontSizePx * (maxWidthPx / measuredWidth)),
+      );
+      ctx.font = `600 ${fontSizePx}px "Plus Jakarta Sans", Arial, sans-serif`;
+    }
+
+    const textCenterY = (BOTTOM_STRIP_Y_MM + BOTTOM_STRIP_HEIGHT_MM / 2) * pxPerMm;
+    ctx.fillText(stripText, canvas.width / 2, textCenterY);
+    ctx.restore();
+  }
 
   ctx.restore();
 

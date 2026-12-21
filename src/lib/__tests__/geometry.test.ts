@@ -8,13 +8,18 @@ import {
   getImageRenderMetrics,
   getRequiredExtents,
 } from '../cropMath';
-import type { SlotPhoto } from '../imageLoader';
+import { cloneSlotPhoto, type SlotPhoto } from '../imageLoader';
 import {
   ALL_SLOT_RECTS,
+  BOTTOM_STRIP_HEIGHT_MM,
+  BOTTOM_STRIP_TEXT_WIDTH_MM,
+  BOTTOM_STRIP_Y_MM,
   COLS,
   GAP_X_MM,
   GAP_Y_MM,
+  getBottomStripFontSizeMm,
   getSlotRect,
+  getVisibleBottomStripText,
   GRID_HEIGHT_MM,
   GRID_WIDTH_MM,
   GUIDE_INSET_X_MM,
@@ -109,6 +114,35 @@ describe('Geometria física A4 e grade 3×4', () => {
     expect(GUIDE_SIZE_MM).toBe(50);
     expect(GUIDE_INSET_X_MM).toBeCloseTo(5.05, 4);
     expect(GUIDE_INSET_Y_MM).toBeCloseTo(5.05, 4);
+
+    expect(BOTTOM_STRIP_Y_MM).toBeCloseTo(55.05, 4);
+    expect(BOTTOM_STRIP_HEIGHT_MM).toBeCloseTo(5.05, 4);
+    expect(BOTTOM_STRIP_TEXT_WIDTH_MM).toBe(50);
+  });
+
+  test('tarja preta inferior calcula fonte adaptativa, respeita ativação e preserva texto ao duplicar', () => {
+    const shortSize = getBottomStripFontSizeMm('FluireStore');
+    const longSize = getBottomStripFontSizeMm(
+      'Colecionando momentos inesquecíveis juntos 2026!!',
+    );
+    expect(shortSize).toBeGreaterThanOrEqual(1.55);
+    expect(shortSize).toBeLessThanOrEqual(2.5);
+    expect(longSize).toBeGreaterThanOrEqual(1.55);
+    expect(longSize).toBeLessThanOrEqual(shortSize);
+
+    expect(getVisibleBottomStripText({ stripEnabled: false, stripText: 'Oi' })).toBeNull();
+    expect(getVisibleBottomStripText({ stripEnabled: true, stripText: '   ' })).toBeNull();
+    expect(
+      getVisibleBottomStripText({ stripEnabled: true, stripText: '  @fluirestore  ' }),
+    ).toBe('@fluirestore');
+
+    const original = makeMockPhoto('strip-test');
+    original.stripEnabled = true;
+    original.stripText = '@fluirestore';
+    const cloned = cloneSlotPhoto(original);
+    expect(cloned.stripEnabled).toBe(true);
+    expect(cloned.stripText).toBe('@fluirestore');
+    expect(cloned.id).not.toBe(original.id);
   });
 
   test('coordenadas dos 12 moldes mantêm margens simétricas e espaçamento de 5 mm', () => {

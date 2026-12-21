@@ -10,9 +10,14 @@ import {
 } from '../lib/cropMath';
 import type { SlotPhoto } from '../lib/imageLoader';
 import {
+  BOTTOM_STRIP_HEIGHT_MM,
+  BOTTOM_STRIP_TEXT_WIDTH_MM,
+  BOTTOM_STRIP_Y_MM,
   CORNER_RADIUS_MM,
   CUT_OUTLINE_INSET_MM,
   CUT_OUTLINE_MM,
+  getBottomStripFontSizeMm,
+  getVisibleBottomStripText,
   GUIDE_INSET_X_MM,
   GUIDE_INSET_Y_MM,
   GUIDE_SIZE_MM,
@@ -83,6 +88,8 @@ function PhotoLayer({ photo, mode, pxPerMm }: PhotoLayerProps) {
     mode === 'print'
       ? `blur(${BACKGROUND_BLUR_MM}mm)`
       : `blur(${(BACKGROUND_BLUR_MM * pxPerMm).toFixed(2)}px)`;
+  const stripText = getVisibleBottomStripText(photo);
+  const stripFontSizeMm = stripText ? getBottomStripFontSizeMm(stripText) : 0;
 
   return (
     <>
@@ -139,6 +146,45 @@ function PhotoLayer({ photo, mode, pxPerMm }: PhotoLayerProps) {
           }}
         />
       </div>
+
+      {/* Camada 3: tarja preta inferior fora da zona 5 × 5 cm */}
+      {stripText && (
+        <div
+          data-testid="slot-bottom-strip"
+          style={{
+            position: 'absolute',
+            left: 0,
+            width: '100%',
+            top: `${(BOTTOM_STRIP_Y_MM / SLOT_HEIGHT_MM) * 100}%`,
+            height: `${(BOTTOM_STRIP_HEIGHT_MM / SLOT_HEIGHT_MM) * 100}%`,
+            backgroundColor: '#000000',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          <span
+            style={{
+              width: `${(BOTTOM_STRIP_TEXT_WIDTH_MM / SLOT_WIDTH_MM) * 100}%`,
+              color: '#ffffff',
+              fontWeight: 600,
+              lineHeight: 1,
+              letterSpacing: '0.02em',
+              textAlign: 'center',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              fontSize:
+                mode === 'print'
+                  ? `${stripFontSizeMm.toFixed(2)}mm`
+                  : `${Math.max(5.5, stripFontSizeMm * pxPerMm).toFixed(2)}px`,
+            }}
+          >
+            {stripText}
+          </span>
+        </div>
+      )}
     </>
   );
 }
@@ -544,7 +590,9 @@ export const SlotView: React.FC<SlotViewProps> = ({
 
       {photo && !isSwapMode && (
         <div
-          className={`absolute bottom-1.5 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-[#e6dad0] px-1 py-0.5 shadow-sm transition-opacity ${
+          className={`absolute left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-[#e6dad0] px-1 py-0.5 shadow-sm transition-opacity ${
+            getVisibleBottomStripText(photo) ? 'bottom-[11%]' : 'bottom-1.5'
+          } ${
             isSelected
               ? 'opacity-100'
               : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
