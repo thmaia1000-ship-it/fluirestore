@@ -203,6 +203,39 @@ function rowToFinancialEntry(row) {
   };
 }
 
+function rowToProduct(row) {
+  return {
+    id: row.id,
+    kind: row.kind === 'servico' ? 'servico' : 'produto',
+    name: row.name || '',
+    category: row.category || '',
+    unit: row.unit || 'un',
+    unitPrice: Number(row.unit_price || 0),
+    costPrice: Number(row.cost_price || 0),
+    description: row.description || '',
+    active: row.active === true || Number(row.active) === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function rowToClient(row) {
+  return {
+    id: row.id,
+    name: row.name || '',
+    phone: row.phone || '',
+    email: row.email || '',
+    document: row.document || '',
+    instagram: row.instagram || '',
+    address: row.address || '',
+    city: row.city || '',
+    notes: row.notes || '',
+    active: row.active === true || Number(row.active) === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 function translatePgPlaceholdersToSqlite(sql, params = []) {
   const expanded = [];
   const translated = sql.replace(/\$(\d+)/g, (_, idxStr) => {
@@ -488,6 +521,35 @@ export class FluireDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_financial_entries_order_id
         ON financial_entries (order_id);
+
+      CREATE TABLE IF NOT EXISTS products (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL DEFAULT 'produto',
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT '',
+        unit TEXT NOT NULL DEFAULT 'un',
+        unit_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+        cost_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+        description TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS clients (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
+        document TEXT NOT NULL DEFAULT '',
+        instagram TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        city TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     // Seed default admin account if users table is empty
@@ -1744,6 +1806,273 @@ export class FluireDatabase {
         backend: this.backend,
       };
     });
+  }
+
+  // ==================== PRODUCTS & CLIENTS ====================
+
+  async listProducts() {
+    const rows = await this.driver.all(
+      'SELECT * FROM products ORDER BY LOWER(name) ASC',
+    );
+    return {
+      products: rows.map(rowToProduct),
+      backend: this.backend,
+    };
+  }
+
+  async createProduct(payload = {}) {
+    const name = String(payload?.name || '').trim();
+    if (!name) {
+      throw new HttpError(400, 'Informe o nome do produto ou serviço.');
+    }
+    const kind = payload?.kind === 'servico' ? 'servico' : 'produto';
+    const unitPrice = roundMoney(payload?.unitPrice);
+    const costPrice = roundMoney(payload?.costPrice);
+    const active = payload?.active === false || payload?.active === 0 ? 0 : 1;
+    const now = new Date().toISOString();
+    const id = createId('prod');
+
+    await this.driver.run(
+      `INSERT INTO products (
+        id, kind, name, category, unit, unit_price, cost_price, description, active, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        id,
+        kind,
+        name,
+        String(payload?.category || '').trim(),
+        String(payload?.unit || 'un').trim() || 'un',
+        unitPrice,
+        costPrice,
+        String(payload?.description || '').trim(),
+        active,
+        now,
+        now,
+      ],
+    );
+
+    const [savedRow, allRows] = await Promise.all([
+      this.driver.get('SELECT * FROM products WHERE id = $1', [id]),
+      this.driver.all('SELECT * FROM products ORDER BY LOWER(name) ASC'),
+    ]);
+
+    return {
+      product: rowToProduct(savedRow),
+      products: allRows.map(rowToProduct),
+      backend: this.backend,
+    };
+  }
+
+  async updateProduct(productId, payload = {}) {
+    const existing = await this.driver.get('SELECT * FROM products WHERE id = $1', [
+      productId,
+    ]);
+    if (!existing) {
+      throw new HttpError(404, 'Produto ou serviço não encontrado.');
+    }
+    const name =
+      payload?.name !== undefined ? String(payload.name).trim() : existing.name;
+    if (!name) {
+      throw new HttpError(400, 'Informe o nome do produto ou serviço.');
+    }
+    const kind =
+      payload?.kind !== undefined
+        ? payload.kind === 'servico'
+          ? 'servico'
+          : 'produto'
+        : existing.kind;
+    const unitPrice =
+      payload?.unitPrice !== undefined
+        ? roundMoney(payload.unitPrice)
+        : roundMoney(existing.unit_price);
+    const costPrice =
+      payload?.costPrice !== undefined
+        ? roundMoney(payload.costPrice)
+        : roundMoney(existing.cost_price);
+    const active =
+      payload?.active !== undefined
+        ? payload.active === false || payload.active === 0
+          ? 0
+          : 1
+        : Number(existing.active) === 1
+          ? 1
+          : 0;
+    const now = new Date().toISOString();
+
+    await this.driver.run(
+      `UPDATE products
+       SET kind = $1, name = $2, category = $3, unit = $4, unit_price = $5,
+           cost_price = $6, description = $7, active = $8, updated_at = $9
+       WHERE id = $10`,
+      [
+        kind,
+        name,
+        payload?.category !== undefined
+          ? String(payload.category).trim()
+          : existing.category,
+        payload?.unit !== undefined
+          ? String(payload.unit).trim() || 'un'
+          : existing.unit,
+        unitPrice,
+        costPrice,
+        payload?.description !== undefined
+          ? String(payload.description).trim()
+          : existing.description,
+        active,
+        now,
+        productId,
+      ],
+    );
+
+    const [savedRow, allRows] = await Promise.all([
+      this.driver.get('SELECT * FROM products WHERE id = $1', [productId]),
+      this.driver.all('SELECT * FROM products ORDER BY LOWER(name) ASC'),
+    ]);
+
+    return {
+      product: rowToProduct(savedRow),
+      products: allRows.map(rowToProduct),
+      backend: this.backend,
+    };
+  }
+
+  async deleteProduct(productId) {
+    const res = await this.driver.run('DELETE FROM products WHERE id = $1', [
+      productId,
+    ]);
+    const allRows = await this.driver.all(
+      'SELECT * FROM products ORDER BY LOWER(name) ASC',
+    );
+    return {
+      deleted: res.changes > 0,
+      products: allRows.map(rowToProduct),
+      backend: this.backend,
+    };
+  }
+
+  async listClients() {
+    const rows = await this.driver.all(
+      'SELECT * FROM clients ORDER BY LOWER(name) ASC',
+    );
+    return {
+      clients: rows.map(rowToClient),
+      backend: this.backend,
+    };
+  }
+
+  async createClient(payload = {}) {
+    const name = String(payload?.name || '').trim();
+    if (!name) {
+      throw new HttpError(400, 'Informe o nome do cliente.');
+    }
+    const active = payload?.active === false || payload?.active === 0 ? 0 : 1;
+    const now = new Date().toISOString();
+    const id = createId('cli');
+
+    await this.driver.run(
+      `INSERT INTO clients (
+        id, name, phone, email, document, instagram, address, city, notes, active, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [
+        id,
+        name,
+        String(payload?.phone || '').trim(),
+        String(payload?.email || '').trim(),
+        String(payload?.document || '').trim(),
+        String(payload?.instagram || '').trim(),
+        String(payload?.address || '').trim(),
+        String(payload?.city || '').trim(),
+        String(payload?.notes || '').trim(),
+        active,
+        now,
+        now,
+      ],
+    );
+
+    const [savedRow, allRows] = await Promise.all([
+      this.driver.get('SELECT * FROM clients WHERE id = $1', [id]),
+      this.driver.all('SELECT * FROM clients ORDER BY LOWER(name) ASC'),
+    ]);
+
+    return {
+      client: rowToClient(savedRow),
+      clients: allRows.map(rowToClient),
+      backend: this.backend,
+    };
+  }
+
+  async updateClient(clientId, payload = {}) {
+    const existing = await this.driver.get('SELECT * FROM clients WHERE id = $1', [
+      clientId,
+    ]);
+    if (!existing) {
+      throw new HttpError(404, 'Cliente não encontrado.');
+    }
+    const name =
+      payload?.name !== undefined ? String(payload.name).trim() : existing.name;
+    if (!name) {
+      throw new HttpError(400, 'Informe o nome do cliente.');
+    }
+    const active =
+      payload?.active !== undefined
+        ? payload.active === false || payload.active === 0
+          ? 0
+          : 1
+        : Number(existing.active) === 1
+          ? 1
+          : 0;
+    const now = new Date().toISOString();
+
+    await this.driver.run(
+      `UPDATE clients
+       SET name = $1, phone = $2, email = $3, document = $4, instagram = $5,
+           address = $6, city = $7, notes = $8, active = $9, updated_at = $10
+       WHERE id = $11`,
+      [
+        name,
+        payload?.phone !== undefined ? String(payload.phone).trim() : existing.phone,
+        payload?.email !== undefined ? String(payload.email).trim() : existing.email,
+        payload?.document !== undefined
+          ? String(payload.document).trim()
+          : existing.document,
+        payload?.instagram !== undefined
+          ? String(payload.instagram).trim()
+          : existing.instagram,
+        payload?.address !== undefined
+          ? String(payload.address).trim()
+          : existing.address,
+        payload?.city !== undefined ? String(payload.city).trim() : existing.city,
+        payload?.notes !== undefined ? String(payload.notes).trim() : existing.notes,
+        active,
+        now,
+        clientId,
+      ],
+    );
+
+    const [savedRow, allRows] = await Promise.all([
+      this.driver.get('SELECT * FROM clients WHERE id = $1', [clientId]),
+      this.driver.all('SELECT * FROM clients ORDER BY LOWER(name) ASC'),
+    ]);
+
+    return {
+      client: rowToClient(savedRow),
+      clients: allRows.map(rowToClient),
+      backend: this.backend,
+    };
+  }
+
+  async deleteClient(clientId) {
+    const res = await this.driver.run('DELETE FROM clients WHERE id = $1', [
+      clientId,
+    ]);
+    const allRows = await this.driver.all(
+      'SELECT * FROM clients ORDER BY LOWER(name) ASC',
+    );
+    return {
+      deleted: res.changes > 0,
+      clients: allRows.map(rowToClient),
+      backend: this.backend,
+    };
   }
 
   // ==================== APP SETTINGS (LOGO) ====================

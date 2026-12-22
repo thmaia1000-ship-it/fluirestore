@@ -393,6 +393,71 @@ export function createAppServer(db, options = {}) {
         }
       }
 
+      // ---------- Products & Clients routes ----------
+      if (pathname === '/api/products' && method === 'GET') {
+        await requireAuth(req, db);
+        const result = await db.listProducts();
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/products' && method === 'POST') {
+        await requireAuth(req, db);
+        const body = await readJsonBody(req);
+        const result = await db.createProduct(body);
+        sendJson(res, 201, result);
+        return;
+      }
+
+      const productMatch = /^\/api\/products\/([^/]+)$/.exec(pathname);
+      if (productMatch) {
+        await requireAuth(req, db);
+        const productId = decodeURIComponent(productMatch[1]);
+        if (method === 'PUT') {
+          const body = await readJsonBody(req);
+          const result = await db.updateProduct(productId, body);
+          sendJson(res, 200, result);
+          return;
+        }
+        if (method === 'DELETE') {
+          const result = await db.deleteProduct(productId);
+          sendJson(res, 200, result);
+          return;
+        }
+      }
+
+      if (pathname === '/api/clients' && method === 'GET') {
+        await requireAuth(req, db);
+        const result = await db.listClients();
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/clients' && method === 'POST') {
+        await requireAuth(req, db);
+        const body = await readJsonBody(req);
+        const result = await db.createClient(body);
+        sendJson(res, 201, result);
+        return;
+      }
+
+      const clientMatch = /^\/api\/clients\/([^/]+)$/.exec(pathname);
+      if (clientMatch) {
+        await requireAuth(req, db);
+        const clientId = decodeURIComponent(clientMatch[1]);
+        if (method === 'PUT') {
+          const body = await readJsonBody(req);
+          const result = await db.updateClient(clientId, body);
+          sendJson(res, 200, result);
+          return;
+        }
+        if (method === 'DELETE') {
+          const result = await db.deleteClient(clientId);
+          sendJson(res, 200, result);
+          return;
+        }
+      }
+
       // ---------- Admin-only routes ----------
       if (pathname === '/api/users' && method === 'GET') {
         await requireAdmin(req, db);

@@ -420,4 +420,115 @@ describe('Banco de dados relacional FluireStore (SQLite + API autenticada)', () 
       await db.close();
     }
   });
+
+  test('CRUD autenticado de produtos/serviços e clientes', async () => {
+    const dbPath = await makeTempDbPath();
+    const db = await createDatabase({}, { sqlitePath: dbPath, legacyQuotesFile: null });
+    const server = createAppServer(db);
+
+    try {
+      const loginRes = await dispatchRequest<{ token: string }>(
+        server,
+        'POST',
+        '/api/auth/login',
+        { body: { username: 'fluire', password: '240424' } },
+      );
+      const token = loginRes.data.token;
+
+      // Validação: nome obrigatório -> 400
+      const badProd = await dispatchRequest(server, 'POST', '/api/products', {
+        token,
+        body: { name: '   ', unitPrice: 10 },
+      });
+      expect(badProd.status).toBe(400);
+
+      // Criar produto
+      const createProd = await dispatchRequest<{
+        product: { id: string; kind: string; name: string; unitPrice: number; active: boolean };
+      }>(server, 'POST', '/api/products', {
+        token,
+        body: {
+          kind: 'produto',
+          name: 'Kit Foto-Ímã 12 un.',
+          category: 'Foto-Ímã',
+          unit: 'kit',
+          unitPrice: 49.9,
+          costPrice: 18,
+          description: 'Manta magnética 0.3mm',
+          active: true,
+        },
+      });
+      expect(createProd.status).toBe(201);
+      expect(createProd.data.product.unitPrice).toBe(49.9);
+      expect(createProd.data.product.active).toBe(true);
+
+      // Atualizar e desativar produto
+      const updProd = await dispatchRequest<{
+        product: { unitPrice: number; active: boolean };
+      }>(server, 'PUT', `/api/products/${createProd.data.product.id}`, {
+        token,
+        body: { unitPrice: 55, active: false },
+      });
+      expect(updProd.status).toBe(200);
+      expect(updProd.data.product.unitPrice).toBe(55);
+      expect(updProd.data.product.active).toBe(false);
+
+      // Excluir produto
+      const delProd = await dispatchRequest<{ deleted: boolean; products: unknown[] }>(
+        server,
+        'DELETE',
+        `/api/products/${createProd.data.product.id}`,
+        { token },
+      );
+      expect(delProd.status).toBe(200);
+      expect(delProd.data.deleted).toBe(true);
+      expect(delProd.data.products).toHaveLength(0);
+
+      // Validação cliente: nome obrigatório -> 400
+      const badClient = await dispatchRequest(server, 'POST', '/api/clients', {
+        token,
+        body: { name: '' },
+      });
+      expect(badClient.status).toBe(400);
+
+      // Criar, editar e excluir cliente
+      const createClient = await dispatchRequest<{
+        client: { id: string; name: string; phone: string; active: boolean };
+      }>(server, 'POST', '/api/clients', {
+        token,
+        body: {
+          name: 'Helena Martins',
+          phone: '(92) 99123-4567',
+          email: 'helena@exemplo.com',
+          instagram: '@helena',
+          city: 'Manaus/AM',
+          active: true,
+        },
+      });
+      expect(createClient.status).toBe(201);
+      expect(createClient.data.client.name).toBe('Helena Martins');
+
+      const updClient = await dispatchRequest<{
+        client: { phone: string; active: boolean };
+      }>(server, 'PUT', `/api/clients/${createClient.data.client.id}`, {
+        token,
+        body: { phone: '(92) 98888-0000', active: false },
+      });
+      expect(updClient.status).toBe(200);
+      expect(updClient.data.client.phone).toBe('(92) 98888-0000');
+      expect(updClient.data.client.active).toBe(false);
+
+      const delClient = await dispatchRequest<{ deleted: boolean; clients: unknown[] }>(
+        server,
+        'DELETE',
+        `/api/clients/${createClient.data.client.id}`,
+        { token },
+      );
+      expect(delClient.status).toBe(200);
+      expect(delClient.data.deleted).toBe(true);
+      expect(delClient.data.clients).toHaveLength(0);
+    } finally {
+      await db.close();
+    }
+  });
 });

@@ -14,23 +14,47 @@ import {
   Scissors,
   ShieldCheck,
   SquareDashed,
+  Tag,
   Type,
   Upload,
+  Users,
   Wallet,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AdminPanel } from './components/AdminPanel';
+import { ClientsSection } from './components/ClientsSection';
 import { FinanceSection } from './components/FinanceSection';
 import { FluireLogo } from './components/FluireLogo';
 import { LoginPage } from './components/LoginPage';
 import { OrdersSection } from './components/OrdersSection';
 import { PrintSheet } from './components/PrintSheet';
+import { ProductsSection } from './components/ProductsSection';
 import { QuoteDocument } from './components/QuoteDocument';
 import { QuotesSection } from './components/QuotesSection';
 import { RetroPhotosSection } from './components/RetroPhotosSection';
 import { RetroPrintSheets } from './components/RetroPrintSheets';
 import { SheetPreview } from './components/SheetPreview';
 import { SlotEditorPanel } from './components/SlotEditorPanel';
+import {
+  loadClients,
+  loadProducts,
+  saveClients,
+  saveProducts,
+  type CatalogProduct,
+  type ClientRecord,
+  type CreateClientInput,
+  type CreateProductInput,
+} from './lib/catalog';
+import {
+  createClientOnServer,
+  createProductOnServer,
+  deleteClientOnServer,
+  deleteProductOnServer,
+  fetchClients,
+  fetchProducts,
+  updateClientOnServer,
+  updateProductOnServer,
+} from './lib/catalogApi';
 import {
   acceptQuoteLocally,
   finishOrderLocally,
@@ -148,15 +172,21 @@ export function App() {
     loadAuthSession(),
   );
   const [activeTab, setActiveTab] = useState<
-    'producao' | 'orcamentos' | 'pedidos' | 'financeiro' | 'admin'
+    'producao' | 'cadastros' | 'orcamentos' | 'pedidos' | 'financeiro' | 'admin'
   >('producao');
   const [productionSubTab, setProductionSubTab] = useState<'moldes' | 'fotinhas-retro'>(
     'moldes',
   );
+  const [cadastrosSubTab, setCadastrosSubTab] = useState<'produtos' | 'clientes'>(
+    'produtos',
+  );
   const [productionMenuOpen, setProductionMenuOpen] = useState<boolean>(false);
+  const [cadastrosMenuOpen, setCadastrosMenuOpen] = useState<boolean>(false);
   const [retroPhotos, setRetroPhotos] = useState<RetroPhotoItem[]>([]);
   const [retroShowCutGuide, setRetroShowCutGuide] = useState<boolean>(true);
   const [quotes, setQuotes] = useState<Quote[]>(() => loadQuotes());
+  const [products, setProducts] = useState<CatalogProduct[]>(() => loadProducts());
+  const [clients, setClients] = useState<ClientRecord[]>(() => loadClients());
   const [orders, setOrders] = useState<Order[]>(() => loadOrders());
   const [financialEntries, setFinancialEntries] = useState<FinancialEntry[]>(() =>
     loadFinancialEntries(),
@@ -164,6 +194,7 @@ export function App() {
   const [quoteStorageMode, setQuoteStorageMode] =
     useState<QuoteStorageMode>('local');
   const [isSyncingQuotes, setIsSyncingQuotes] = useState<boolean>(false);
+  const [isSyncingCatalog, setIsSyncingCatalog] = useState<boolean>(false);
   const [isSyncingFinance, setIsSyncingFinance] = useState<boolean>(false);
   const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string | null>(() =>
     loadCustomLogo(),
@@ -185,24 +216,34 @@ export function App() {
   const singleInputRef = useRef<HTMLInputElement>(null);
   const pendingTargetSlotRef = useRef<number | null>(null);
   const productionMenuRef = useRef<HTMLDivElement>(null);
+  const cadastrosMenuRef = useRef<HTMLDivElement>(null);
   const slotsRef = useRef(slots);
   slotsRef.current = slots;
 
   useEffect(() => {
-    if (!productionMenuOpen) return;
+    if (!productionMenuOpen && !cadastrosMenuOpen) return;
 
     const handleClickOutside = (event: MouseEvent) => {
       if (
+        productionMenuOpen &&
         productionMenuRef.current &&
         !productionMenuRef.current.contains(event.target as Node)
       ) {
         setProductionMenuOpen(false);
+      }
+      if (
+        cadastrosMenuOpen &&
+        cadastrosMenuRef.current &&
+        !cadastrosMenuRef.current.contains(event.target as Node)
+      ) {
+        setCadastrosMenuOpen(false);
       }
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setProductionMenuOpen(false);
+        setCadastrosMenuOpen(false);
       }
     };
 
@@ -212,7 +253,7 @@ export function App() {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [productionMenuOpen]);
+  }, [productionMenuOpen, cadastrosMenuOpen]);
 
   useEffect(() => {
     return () => {
@@ -797,10 +838,37 @@ export function App() {
 
   const quotesRef = useRef(quotes);
   quotesRef.current = quotes;
+  const productsRef = useRef(products);
+  productsRef.current = products;
+  const clientsRef = useRef(clients);
+  clientsRef.current = clients;
   const ordersRef = useRef(orders);
   ordersRef.current = orders;
   const financialEntriesRef = useRef(financialEntries);
   financialEntriesRef.current = financialEntries;
+
+  const refreshCatalog = async () => {
+    setIsSyncingCatalog(true);
+    try {
+      const [productsRes, clientsRes] = await Promise.all([
+        fetchProducts(),
+        fetchClients(),
+      ]);
+      setProducts(productsRes.products);
+      saveProducts(productsRes.products);
+      setClients(clientsRes.clients);
+      saveClients(clientsRes.clients);
+      setQuoteStorageMode(productsRes.backend);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleLogout();
+        return;
+      }
+      setQuoteStorageMode('local');
+    } finally {
+      setIsSyncingCatalog(false);
+    }
+  };
 
   const refreshOrdersAndFinance = async () => {
     setIsSyncingFinance(true);
@@ -860,11 +928,12 @@ export function App() {
     })();
   }, []);
 
-  // Load authenticated data (quotes, orders, finance, admin users & reset requests) from database
+  // Load authenticated data (quotes, catalog, orders, finance, admin users & reset requests) from database
   useEffect(() => {
     if (!currentSession) return;
     void refreshQuotesFromServer(true);
     void refreshOrdersAndFinance();
+    void refreshCatalog();
 
     if (currentSession.role === 'admin') {
       void (async () => {
@@ -1256,6 +1325,156 @@ export function App() {
     }
   };
 
+  const handleCreateProduct = async (
+    input: CreateProductInput,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    try {
+      const res = await createProductOnServer(input);
+      setProducts(res.products);
+      saveProducts(res.products);
+      setQuoteStorageMode(res.backend);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) handleLogout();
+        return { ok: false, error: err.message };
+      }
+      const now = new Date().toISOString();
+      const prod: CatalogProduct = {
+        id: createQuoteId('prod'),
+        ...input,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const next = [...productsRef.current, prod].sort((a, b) =>
+        a.name.localeCompare(b.name, 'pt-BR'),
+      );
+      setProducts(next);
+      saveProducts(next);
+      setQuoteStorageMode('local');
+      return { ok: true };
+    }
+  };
+
+  const handleUpdateProduct = async (
+    productId: string,
+    input: Partial<CreateProductInput>,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    try {
+      const res = await updateProductOnServer(productId, input);
+      setProducts(res.products);
+      saveProducts(res.products);
+      setQuoteStorageMode(res.backend);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) handleLogout();
+        return { ok: false, error: err.message };
+      }
+      const now = new Date().toISOString();
+      const next = productsRef.current
+        .map((p) => (p.id === productId ? { ...p, ...input, updatedAt: now } : p))
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      setProducts(next);
+      saveProducts(next);
+      setQuoteStorageMode('local');
+      return { ok: true };
+    }
+  };
+
+  const handleDeleteProduct = async (productId: string): Promise<void> => {
+    try {
+      const res = await deleteProductOnServer(productId);
+      setProducts(res.products);
+      saveProducts(res.products);
+      setQuoteStorageMode(res.backend);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleLogout();
+        return;
+      }
+      const next = productsRef.current.filter((p) => p.id !== productId);
+      setProducts(next);
+      saveProducts(next);
+      setQuoteStorageMode('local');
+    }
+  };
+
+  const handleCreateClient = async (
+    input: CreateClientInput,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    try {
+      const res = await createClientOnServer(input);
+      setClients(res.clients);
+      saveClients(res.clients);
+      setQuoteStorageMode(res.backend);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) handleLogout();
+        return { ok: false, error: err.message };
+      }
+      const now = new Date().toISOString();
+      const cli: ClientRecord = {
+        id: createQuoteId('cli'),
+        ...input,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const next = [...clientsRef.current, cli].sort((a, b) =>
+        a.name.localeCompare(b.name, 'pt-BR'),
+      );
+      setClients(next);
+      saveClients(next);
+      setQuoteStorageMode('local');
+      return { ok: true };
+    }
+  };
+
+  const handleUpdateClient = async (
+    clientId: string,
+    input: Partial<CreateClientInput>,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    try {
+      const res = await updateClientOnServer(clientId, input);
+      setClients(res.clients);
+      saveClients(res.clients);
+      setQuoteStorageMode(res.backend);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) handleLogout();
+        return { ok: false, error: err.message };
+      }
+      const now = new Date().toISOString();
+      const next = clientsRef.current
+        .map((c) => (c.id === clientId ? { ...c, ...input, updatedAt: now } : c))
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      setClients(next);
+      saveClients(next);
+      setQuoteStorageMode('local');
+      return { ok: true };
+    }
+  };
+
+  const handleDeleteClient = async (clientId: string): Promise<void> => {
+    try {
+      const res = await deleteClientOnServer(clientId);
+      setClients(res.clients);
+      saveClients(res.clients);
+      setQuoteStorageMode(res.backend);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleLogout();
+        return;
+      }
+      const next = clientsRef.current.filter((c) => c.id !== clientId);
+      setClients(next);
+      saveClients(next);
+      setQuoteStorageMode('local');
+    }
+  };
+
   const pendingQuotesCount = quotes.filter((q) => q.status === 'pendente').length;
   const activeOrdersCount = orders.filter(
     (o) => o.status === 'em_producao' || o.status === 'pronto',
@@ -1321,13 +1540,17 @@ export function App() {
                       ? productionSubTab === 'fotinhas-retro'
                         ? 'PRODUÇÃO · FOTINHAS RETRÔ & CALENDÁRIOS'
                         : `PRODUÇÃO · MOLDES A4 (${PAGE_WIDTH_MM} × ${PAGE_HEIGHT_MM} MM · ${SLOT_WIDTH_MM.toFixed(1).replace('.', ',')} × ${SLOT_HEIGHT_MM.toFixed(1).replace('.', ',')} MM)`
-                      : activeTab === 'orcamentos'
-                        ? 'ORÇAMENTOS PERSONALIZADOS'
-                        : activeTab === 'pedidos'
-                          ? 'PEDIDOS E PRODUÇÃO'
-                          : activeTab === 'financeiro'
-                            ? 'CONTROLE FINANCEIRO · RECEBIDOS, A RECEBER E A PAGAR'
-                            : 'PAINEL ADMINISTRATIVO'
+                      : activeTab === 'cadastros'
+                        ? cadastrosSubTab === 'clientes'
+                          ? 'CADASTROS · CLIENTES'
+                          : 'CADASTROS · PRODUTOS E SERVIÇOS'
+                        : activeTab === 'orcamentos'
+                          ? 'ORÇAMENTOS PERSONALIZADOS'
+                          : activeTab === 'pedidos'
+                            ? 'PEDIDOS E PRODUÇÃO'
+                            : activeTab === 'financeiro'
+                              ? 'CONTROLE FINANCEIRO · RECEBIDOS, A RECEBER E A PAGAR'
+                              : 'PAINEL ADMINISTRATIVO'
                   }
                 />
               </div>
@@ -1344,6 +1567,7 @@ export function App() {
                       aria-haspopup="menu"
                       onClick={() => {
                         setProductionMenuOpen((prev) => !prev);
+                        setCadastrosMenuOpen(false);
                       }}
                       className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                         activeTab === 'producao'
@@ -1424,11 +1648,98 @@ export function App() {
                       </div>
                     )}
                   </div>
+                  <div ref={cadastrosMenuRef} className="relative">
+                    <button
+                      type="button"
+                      aria-expanded={cadastrosMenuOpen}
+                      aria-haspopup="menu"
+                      onClick={() => {
+                        setCadastrosMenuOpen((prev) => !prev);
+                        setProductionMenuOpen(false);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                        activeTab === 'cadastros'
+                          ? 'bg-white text-[#b86b77] shadow-2xs ring-1 ring-[#ebe0d7]'
+                          : 'text-[#7c6660] hover:text-[#3a2e2b]'
+                      }`}
+                    >
+                      <Tag className="h-3.5 w-3.5" />
+                      Cadastros
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          cadastrosMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {cadastrosMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Submenu de Cadastros"
+                        className="absolute left-0 top-full z-40 mt-2 w-60 rounded-2xl border border-[#ebe0d7] bg-white p-1.5 shadow-[0_14px_32px_rgba(74,52,46,0.12)]"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setActiveTab('cadastros');
+                            setCadastrosSubTab('produtos');
+                            setCadastrosMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition ${
+                            activeTab === 'cadastros' && cadastrosSubTab === 'produtos'
+                              ? 'bg-[#fbf0ee] text-[#a55966]'
+                              : 'text-[#4f3e39] hover:bg-[#faf7f4]'
+                          }`}
+                        >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-[#b86b77] ring-1 ring-[#eed8d4]">
+                            <Tag className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <span className="block text-xs font-semibold">
+                              Produtos e Serviços
+                            </span>
+                            <span className="block text-[10px] text-[#8f756d]">
+                              Catálogo, preços e custos
+                            </span>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setActiveTab('cadastros');
+                            setCadastrosSubTab('clientes');
+                            setCadastrosMenuOpen(false);
+                          }}
+                          className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition ${
+                            activeTab === 'cadastros' && cadastrosSubTab === 'clientes'
+                              ? 'bg-[#fbf0ee] text-[#a55966]'
+                              : 'text-[#4f3e39] hover:bg-[#faf7f4]'
+                          }`}
+                        >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-[#7e9a8b] ring-1 ring-[#d6e4dc]">
+                            <Users className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <span className="block text-xs font-semibold">
+                              Clientes
+                            </span>
+                            <span className="block text-[10px] text-[#8f756d]">
+                              Agenda, WhatsApp e endereços
+                            </span>
+                          </div>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
                       setActiveTab('orcamentos');
                       setProductionMenuOpen(false);
+                      setCadastrosMenuOpen(false);
                     }}
                     className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                       activeTab === 'orcamentos'
@@ -1519,6 +1830,39 @@ export function App() {
               </div>
             </div>
 
+            {activeTab === 'cadastros' && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-[#f2e9e2] pt-3">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8f756d]">
+                  Cadastros
+                </span>
+                <span className="text-[#c9b8ae]">/</span>
+                <button
+                  type="button"
+                  onClick={() => setCadastrosSubTab('produtos')}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    cadastrosSubTab === 'produtos'
+                      ? 'border-[#e8cfc9] bg-[#fbf0ee] text-[#a55966]'
+                      : 'border-[#e6dad0] bg-white text-[#6c554f] hover:bg-[#f5eee8]'
+                  }`}
+                >
+                  <Tag className="h-3.5 w-3.5" />
+                  Produtos e Serviços
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCadastrosSubTab('clientes')}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    cadastrosSubTab === 'clientes'
+                      ? 'border-[#e8cfc9] bg-[#fbf0ee] text-[#a55966]'
+                      : 'border-[#e6dad0] bg-white text-[#6c554f] hover:bg-[#f5eee8]'
+                  }`}
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  Clientes
+                </button>
+              </div>
+            )}
+
             {activeTab === 'producao' && (
               <div className="space-y-3 border-t border-[#f2e9e2] pt-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1606,10 +1950,34 @@ export function App() {
               onUpdateResetStatus={handleUpdateResetStatus}
               onDeleteResetRequest={handleDeleteResetRequest}
             />
+          ) : activeTab === 'cadastros' ? (
+            cadastrosSubTab === 'clientes' ? (
+              <ClientsSection
+                clients={clients}
+                storageMode={quoteStorageMode}
+                isSyncing={isSyncingCatalog}
+                onRefresh={refreshCatalog}
+                onCreateClient={handleCreateClient}
+                onUpdateClient={handleUpdateClient}
+                onDeleteClient={handleDeleteClient}
+              />
+            ) : (
+              <ProductsSection
+                products={products}
+                storageMode={quoteStorageMode}
+                isSyncing={isSyncingCatalog}
+                onRefresh={refreshCatalog}
+                onCreateProduct={handleCreateProduct}
+                onUpdateProduct={handleUpdateProduct}
+                onDeleteProduct={handleDeleteProduct}
+              />
+            )
           ) : activeTab === 'orcamentos' ? (
             <QuotesSection
               quotes={quotes}
               orders={orders}
+              clients={clients}
+              products={products}
               customLogoDataUrl={customLogoDataUrl}
               storageMode={quoteStorageMode}
               isSyncing={isSyncingQuotes}

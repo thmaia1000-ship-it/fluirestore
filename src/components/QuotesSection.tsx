@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { CatalogProduct, ClientRecord } from '../lib/catalog';
 import {
   PAYMENT_METHODS,
   roundMoney,
@@ -59,6 +60,8 @@ type StatusFilter = 'todos' | QuoteStatus;
 export interface QuotesSectionProps {
   quotes: Quote[];
   orders: Order[];
+  clients: ClientRecord[];
+  products: CatalogProduct[];
   customLogoDataUrl: string | null;
   storageMode: QuoteStorageMode;
   isSyncing: boolean;
@@ -81,6 +84,8 @@ export interface QuotesSectionProps {
 export const QuotesSection: React.FC<QuotesSectionProps> = ({
   quotes,
   orders,
+  clients,
+  products,
   customLogoDataUrl,
   storageMode,
   isSyncing,
@@ -1100,6 +1105,36 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
               </div>
 
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {clients.some((c) => c.active) && (
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-xs font-medium text-[#7e9a8b]">
+                      Preencher cliente cadastrado (opcional)
+                    </label>
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        const selected = clients.find((c) => c.id === e.target.value);
+                        if (selected) {
+                          updateDraftField('clientName', selected.name);
+                          updateDraftField('clientPhone', selected.phone);
+                          updateDraftField('clientEmail', selected.email);
+                        }
+                        e.target.value = '';
+                      }}
+                      className="w-full rounded-xl border border-[#c9dfd2] bg-[#f5faf7] px-3 py-2 text-xs font-medium text-[#3d6b52] outline-none focus:border-[#7e9a8b]"
+                    >
+                      <option value="">Selecionar cliente da agenda...</option>
+                      {clients
+                        .filter((c) => c.active)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                            {c.phone ? ` · ${c.phone}` : ''}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
                 <div className="sm:col-span-3">
                   <label className="mb-1 block text-xs font-medium text-[#5a4540]">
                     Nome do cliente
@@ -1157,6 +1192,43 @@ export const QuotesSection: React.FC<QuotesSectionProps> = ({
                   Itens e serviços
                 </h3>
                 <div className="flex flex-wrap items-center gap-2">
+                  {products.some((p) => p.active) && (
+                    <select
+                      defaultValue=""
+                      aria-label="Adicionar produto ou serviço cadastrado"
+                      onChange={(e) => {
+                        const selected = products.find((p) => p.id === e.target.value);
+                        if (selected) {
+                          setDraft((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  items: [
+                                    ...prev.items,
+                                    createEmptyQuoteItem({
+                                      description: selected.name,
+                                      quantity: 1,
+                                      unitPrice: selected.unitPrice,
+                                    }),
+                                  ],
+                                }
+                              : prev,
+                          );
+                        }
+                        e.target.value = '';
+                      }}
+                      className="max-w-[230px] rounded-xl border border-[#c9dfd2] bg-[#f5faf7] px-2.5 py-1.5 text-xs font-semibold text-[#3d6b52] outline-none focus:border-[#7e9a8b]"
+                    >
+                      <option value="">+ Adicionar do catálogo...</option>
+                      {products
+                        .filter((p) => p.active)
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — {formatCurrencyBRL(p.unitPrice)}
+                          </option>
+                        ))}
+                    </select>
+                  )}
                   <button
                     type="button"
                     onClick={() => addItem('Kit Foto-Ímã Personalizado (12 unidades)')}
